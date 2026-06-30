@@ -1,0 +1,22 @@
+.wrap {
+  margin-top: 4px;
+}
+
+.toggle {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.toggle:hover {
+  color: var(--text);
+}
+
+.pre {
+  margin-top: 4px;
+  padding: 6px 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  max-height: 360px;
+  overflow: auto;
+  font-size: 12px;
+}

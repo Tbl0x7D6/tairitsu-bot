@@ -1,0 +1,101 @@
+{
+  "baseUrl": "http://localhost:3000",
+  "accessToken": "",
+  "sessions": {
+    "123456789": { "enabled": true },
+    "987654321": { "enabled": false }
+  },
+  "ai": {
+    "providers": {
+      "deepseek": {
+        "sdk": "@ai-sdk/deepseek",
+        "options": {
+          "apiKey": "sk-...",
+          "baseURL": "https://api.deepseek.com"
+        },
+        "models": ["deepseek-v4-pro", "deepseek-v4-flash"]
+      },
+      "zhipu": {
+        "sdk": "@ai-sdk/openai",
+        "options": {
+          "apiKey": "...",
+          "baseURL": "https://open.bigmodel.cn/api/paas/v4"
+        },
+        "models": ["glm-4v-flash"]
+      }
+    },
+    "aliases": {
+      "agent": "deepseek/deepseek-v4-pro",
+      "tone": "deepseek/deepseek-v4-pro",
+      "audit": "deepseek/deepseek-v4-flash",
+      "memory": "deepseek/deepseek-v4-flash",
+      "vision": "zhipu/glm-4v-flash"
+    },
+    "defaultModel": "agent"
+  },
+  "thinking": {
+    "agent": { "enabled": true, "reasoningEffort": "high" }
+  },
+  "bot": {
+    "botName": "tairitsu",
+    "privateChatEnabled": true,
+    "groupChatEnabled": true,
+    "commandAdmins": []
+  },
+  "agent": { "maxSteps": 32 },
+  "tone": {
+    "enabled": true,
+    "model": "tone",
+    "temperature": 0.3,
+    "maxOutputTokens": 2048,
+    "separator": "\n\n",
+    "maxSegments": 8,
+    "minSegmentGapMs": 1000,
+    "quoteFirstOnly": true,
+    "forwardThreshold": 600
+  },
+  "session": { "historyMax": 20, "maxMessages": 50 },
+  "memory": {
+    "enabled": true,
+    "storageDir": "data/memory",
+    "scopeMode": "per_session",
+    "maxFactsPerUser": 30,
+    "observationModel": "memory",
+    "reflectionModel": "memory",
+    "reflectThreshold": 5,
+    "injectMaxObservations": 5,
+    "conversation": {
+      "enabled": true,
+      "charThreshold": 800,
+      "maxMessages": 30,
+      "maxBacklog": 100,
+      "model": "memory",
+      "reflectThreshold": 5,
+      "maxGroupFacts": 10,
+      "injectMax": 3
+    }
+  },
+  "security": { "auditEnabled": false },
+  "sandbox": {
+    "image": "tairitsu-sandbox:latest",
+    "resources": {
+      "memoryMb": 1536,
+      "disableSwap": true,
+      "cpus": 1,
+      "pidsLimit": 256
+    },
+    "networkMode": "bridge",
+    "dropAllCaps": true,
+    "noNewPrivileges": true
+  },
+  "obs": {
+    "enabled": true,
+    "port": 9321,
+    "bind": "127.0.0.1",
+    "persist": true,
+    "dataDir": "data/obs",
+    "ttlDays": 7,
+    "console": true,
+    "webDist": "web/dist"
+  }
+}

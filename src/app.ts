@@ -1,0 +1,604 @@
+import { randomUUID } from "node:crypto";
+import { seg, type Context, type milky } from "@fraqjs/fraq";
+import { AiService } from "@fraqjs/plugin-ai";
+import type { AppConfig } from "./config.js";
+import { getEnabledIds } from "./config.js";
+import type { Obs } from "./obs/index.js";
+import { containerRegistry } from "./sandbox/registry.js";
+import { RunScope } from "./sandbox/manager.js";
+import { buildTools } from "./tools/index.js";
+import type { QQContext, Scene } from "./tools/index.js";
+import { createMainAgent } from "./agent/main-agent.js";
+import { wrapLanguageModel } from "ai";
+import {
+  createObsMiddleware,
+  isLanguageModelV3,
+} from "./obs/model-middleware.js";
+import { runAgent } from "./agent/runner.js";
+import {
+  runTonePassAndSend,
+  runTonePassAndForward,
+} from "./agent/tone-pass.js";
+import { buildSystemPrompt } from "./prompt/persona.js";
+import { Memory } from "./memory/index.js";
+import { buildTonePrompt } from "./prompt/tone.js";
+import { mergeMessages, type ChatMessage } from "./preprocess/chat.js";
+import { HistoryCache } from "./session/history-cache.js";
+import {
+  extractContent,
+  extractBody,
+  isMentioned,
+  hasText,
+  isReplyToBot,
+} from "./util/segments.js";
+import { HandleRegistry } from "./util/handle-registry.js";
+
+type Msg = milky.IncomingMessage;
+
+/**
+ * Application core: processes a QQ message through the full pipeline
+ * (gate → preprocess → agent → reply), emitting observable events at each
+ * join point. Each message gets an independent sandbox (lifecycle tied to processing).
+ */
+export class App {
+  selfId = 0;
+  private readonly enabledIds: Set<number>;
+  private readonly admins: Set<number>;
+  private readonly history: HistoryCache;
+  private memory?: Memory;
+
+  /** Memory system (undefined when disabled). Injected into obs server for memory edit endpoints. */
+  get memorySystem(): Memory | undefined {
+    return this.memory;
+  }
+
+  constructor(
+    private readonly ctx: Context,
+    private readonly config: AppConfig,
+    private readonly obs: Obs,
+  ) {
+    this.enabledIds = getEnabledIds(config);
+    this.admins = new Set(config.bot.commandAdmins);
+    this.history = new HistoryCache(config.session.historyMax);
+  }
+
+  /** Lazy-resolved: AiService is provided by AiPlugin during ctx.start(). */
+  private get ai(): AiService {
+    return this.ctx.resolve(AiService);
+  }
+
+  async setup(): Promise<void> {
+    const info = await this.ctx.client.get_login_info();
+    this.selfId = info.uin;
+    // AiService is provided during ctx.start(); safe to use here.
+    if (this.config.memory.enabled) {
+      this.memory = new Memory({
+        config: this.config.memory,
+        obs: this.obs,
+        resolveModel: (alias) => this.ai.model(alias),
+      });
+      this.memory.start();
+    }
+  }
+
+  /** Registered on ctx.on("message_receive"). */
+  handle = async (event: milky.MessageReceiveEvent): Promise<void> => {
+    const message = event.data;
+    if (message.message_scene === "temp") return; // temporary sessions not supported
+    if (message.sender_id === this.selfId) return;
+
+    const scene: Scene = message.message_scene;
+    const peerId = message.peer_id;
+    const senderId = message.sender_id;
+    const groupId = scene === "group" ? message.peer_id : undefined;
+    const senderName = this.nameOf(message);
+    const content = extractContent(message.segments);
+    const mentioned = isMentioned(message.segments, this.selfId);
+
+    if (!this.history.isPrimed(peerId)) {
+      await this.primeHistory(scene, peerId, message.message_seq);
+    }
+    const historySnapshot = this.history.get(peerId);
+
+    const triggerMsg: ChatMessage = {
+      senderId,
+      senderName,
+      content: extractContent(message.segments),
+      body: extractBody(message.segments, this.selfId),
+      time: new Date(message.time * 1000),
+      seq: message.message_seq,
+    };
+    this.history.push(peerId, triggerMsg);
+
+    // Passive group-chat observation: accumulate every group message for memory.
+    if (scene === "group" && this.memory) {
+      this.memory.onGroupMessage(peerId, triggerMsg);
+    }
+
+    if (
+      !this.shouldTrigger({
+        scene,
+        peerId,
+        segments: message.segments,
+        mentioned,
+      })
+    )
+      return;
+
+    await this.run({
+      message,
+      scene,
+      peerId,
+      senderId,
+      groupId,
+      senderName,
+      content,
+      historySnapshot,
+      triggerMsg,
+    });
+  };
+
+  // Gate & trigger logic
+
+  private shouldTrigger(o: {
+    scene: Scene;
+    peerId: number;
+    segments: readonly milky.IncomingSegment[];
+    mentioned: boolean;
+  }): boolean {
+    // Session allowlist: empty set means allow all
+    if (this.enabledIds.size > 0 && !this.enabledIds.has(o.peerId))
+      return false;
+    // Scene gate
+    if (o.scene === "group" && !this.config.bot.groupChatEnabled) return false;
+    if (o.scene === "friend" && !this.config.bot.privateChatEnabled)
+      return false;
+    // Trigger conditions (hard-coded, no longer configurable):
+    //  - Group: mention bot or reply to bot
+    //  - Friend: must contain real text (image-only / file-only / mention-only don't trigger)
+    if (o.scene === "group")
+      return o.mentioned || isReplyToBot(o.segments, this.selfId);
+    return hasText(o.segments);
+  }
+
+  private async run(o: {
+    message: Msg;
+    scene: Scene;
+    peerId: number;
+    senderId: number;
+    groupId?: number;
+    senderName: string;
+    content: string;
+    historySnapshot: ChatMessage[];
+    triggerMsg: ChatMessage;
+  }): Promise<void> {
+    const runId = randomUUID().slice(0, 8);
+    const started = Date.now();
+    // Per-run handle registry: shared singleton between fixed context rendering and all tools.
+    // mergeMessages registers short handles during render; download_file / get_forwarded_messages
+    // resolve via the same instance to recover raw protocol IDs (forward_id / file_id / resource_id).
+    const handles = new HandleRegistry();
+    const prompt = mergeMessages(
+      o.historySnapshot,
+      o.triggerMsg,
+      this.selfId,
+      o.scene,
+      o.peerId,
+      handles,
+    );
+    this.obs.emit({
+      type: "run.start",
+      runId,
+      scene: o.scene,
+      peerId: o.peerId,
+      senderId: o.senderId,
+      userName: o.senderName,
+      input: o.content,
+      prompt,
+    });
+
+    const manager = containerRegistry.get(o.peerId);
+    const scope = new RunScope(manager);
+    try {
+      const qq: QQContext = {
+        client: this.ctx.client,
+        scene: o.scene,
+        selfId: this.selfId,
+        peerId: o.peerId,
+        senderId: o.senderId,
+        groupId: o.groupId,
+        isAdmin: this.admins.has(o.senderId),
+      };
+      const tools = buildTools({
+        qq,
+        scope,
+        handles,
+        memory: this.memory,
+        visionModel: this.ai.hasModel("vision")
+          ? this.ai.model("vision")
+          : undefined,
+      });
+      const memoryData = this.memory?.buildSection(
+        o.senderId,
+        o.peerId,
+        o.senderName,
+        o.scene,
+      );
+      const memorySection = memoryData?.section;
+      if (memoryData) {
+        this.obs.emit({
+          type: "memory.inject",
+          runId,
+          senderId: o.senderId,
+          senderName: o.senderName,
+          facts: memoryData.facts,
+          observations: memoryData.observations,
+          groupFacts: memoryData.groupFacts,
+          groupObservations: memoryData.groupObservations,
+          section: memoryData.section,
+        });
+      }
+      const instructions = buildSystemPrompt(
+        {
+          botName: this.config.bot.botName,
+          selfId: this.selfId,
+          scene: o.scene,
+          groupId: o.groupId,
+        },
+        memorySection,
+      );
+      const baseModel = this.ai.model("agent");
+      const model =
+        this.config.obs.enabled && isLanguageModelV3(baseModel)
+          ? wrapLanguageModel({
+              model: baseModel,
+              middleware: createObsMiddleware(this.obs, runId),
+            })
+          : baseModel;
+      const agent = createMainAgent({
+        model,
+        instructions,
+        tools,
+        maxSteps: this.config.agent.maxSteps,
+        thinking: this.config.thinking.agent,
+      });
+
+      const result = await runAgent(agent, prompt, this.obs, runId);
+
+      let finalReply = result.reply;
+      if (result.reply) {
+        finalReply = await this.deliverReply(result.reply, o.message, runId);
+      }
+      this.obs.emit({
+        type: "run.finish",
+        runId,
+        ok: true,
+        durationMs: Date.now() - started,
+        reply: finalReply,
+        steps: result.steps,
+        usage: result.usage,
+      });
+      // Memory observation: async, never blocks/throws; only record when run succeeded and has seq.
+      if (this.memory && o.triggerMsg.seq != null) {
+        void this.memory.observe(runId, o.triggerMsg.seq);
+      }
+    } catch (e) {
+      const err = e as Error;
+      this.obs.emit({
+        type: "run.error",
+        runId,
+        message: err.message,
+        stack: err.stack,
+      });
+      this.obs.emit({
+        type: "run.finish",
+        runId,
+        ok: false,
+        durationMs: Date.now() - started,
+      });
+    } finally {
+      this.obs.emit({
+        type: "sandbox",
+        runId,
+        action: "detach",
+        detail: scope.currentId ?? undefined,
+      });
+      o.triggerMsg.containerId = scope.currentId ?? undefined;
+      scope.detach();
+    }
+  }
+
+  /**
+   * Deliver a reply: by default runs tone pass (streaming, segmented send).
+   * Falls back to raw single send when tone is disabled or model unavailable.
+   * Returns the final text (for run.finish recording).
+   */
+  private async deliverReply(
+    draft: string,
+    message: Msg,
+    runId: string,
+  ): Promise<string> {
+    const session = this.ctx.createSession(this.selfId, message);
+    const tone = this.config.tone;
+    // Trigger message plain text, fed to tone pass as context hint (resolve pronoun ambiguity).
+    const triggerText = extractContent(message.segments);
+
+    if (tone.enabled) {
+      let toneModel;
+      try {
+        toneModel = this.ai.model(tone.model);
+      } catch (e) {
+        console.warn(
+          `[tairitsu] tone: model alias "${tone.model}" not found, falling back to raw draft:`,
+          (e as Error).message,
+        );
+      }
+      if (toneModel) {
+        const scene = message.message_scene;
+        const groupId = scene === "group" ? message.peer_id : undefined;
+        // Forward mode: group chat + exceeds threshold. Friend doesn't use forward (can receive long messages).
+        const useForward =
+          shouldForwardReply(scene, draft.length, tone.forwardThreshold) &&
+          groupId != null;
+
+        try {
+          if (useForward) {
+            // Forward mode: before tone runs, send a reply+@ notification (quoting trigger message + @ user,
+            // no body text). After tone finishes, pack all segments into a single forward (don't split lead).
+            // forwardSend callback includes fallback to segmented send on failure.
+            const r = await runTonePassAndForward({
+              model: toneModel,
+              draft,
+              system: buildTonePrompt(
+                this.config.bot.botName,
+                tone.maxSegments,
+                triggerText,
+              ),
+              config: tone,
+              obs: this.obs,
+              runId,
+              notify: async () => {
+                const sendStart = Date.now();
+                try {
+                  // Reply+@ notification: empty text segment array + withMention + withQuote → fraq pushes reply+mention, no body.
+                  await session.reply([], {
+                    withMention: true,
+                    withQuote: true,
+                  });
+                  this.obs.emit({
+                    type: "reply.send",
+                    runId,
+                    index: 0,
+                    text: "",
+                    ok: true,
+                    durationMs: Date.now() - sendStart,
+                  });
+                  return true;
+                } catch {
+                  this.obs.emit({
+                    type: "reply.send",
+                    runId,
+                    index: 0,
+                    text: "",
+                    ok: false,
+                    durationMs: Date.now() - sendStart,
+                  });
+                  return false;
+                }
+              },
+              forwardSend: async (segments, fullText) =>
+                this.sendForwardOrFallback(
+                  groupId!,
+                  segments,
+                  fullText,
+                  session,
+                  runId,
+                ),
+            });
+            if (r.ok) return r.text;
+            // Model stream failure (neither lead nor forward sent) → fallback: send raw draft, don't silently swallow.
+            return this.sendRawDraft(draft, session, runId);
+          }
+          const r = await runTonePassAndSend({
+            model: toneModel,
+            draft,
+            system: buildTonePrompt(
+              this.config.bot.botName,
+              tone.maxSegments,
+              triggerText,
+            ),
+            config: tone,
+            session,
+            obs: this.obs,
+            runId,
+            quote: true,
+          });
+          return r.text;
+        } catch (e) {
+          console.warn(
+            `[tairitsu] tone: unexpected error, falling back to raw draft:`,
+            (e as Error).message,
+          );
+        }
+      }
+    }
+
+    // Raw single send (tone disabled / model unavailable / fallback)
+    return this.sendRawDraft(draft, session, runId);
+  }
+
+  /** Raw single send of draft (with quote), emits reply.send event. */
+  private async sendRawDraft(
+    draft: string,
+    session: ReturnType<Context["createSession"]>,
+    runId: string,
+  ): Promise<string> {
+    try {
+      await session.reply(draft, { withQuote: true });
+      this.obs.emit({
+        type: "reply.send",
+        runId,
+        index: 0,
+        text: draft,
+        ok: true,
+      });
+    } catch {
+      this.obs.emit({
+        type: "reply.send",
+        runId,
+        index: 0,
+        text: draft,
+        ok: false,
+      });
+    }
+    return draft;
+  }
+
+  /**
+   * Pack all segments into a merged forward message (reply+@ notification already sent at tone start).
+   * Falls back to segmented send on forward API failure (all segments individually, no tone re-run).
+   * Returns success (fallback counts as success).
+   */
+  private async sendForwardOrFallback(
+    groupId: number,
+    segments: string[],
+    fullText: string,
+    session: ReturnType<Context["createSession"]>,
+    runId: string,
+  ): Promise<boolean> {
+    const totalChars = fullText.length;
+    const title = `Reply from ${this.config.bot.botName}`;
+    const start = Date.now();
+    const gap = this.config.tone.minSegmentGapMs;
+
+    try {
+      // Each segment is one sub-message, sender is bot. text segments are constructed directly.
+      const forwardedMsgs = segments.map((s) => ({
+        user_id: this.selfId,
+        sender_name: this.config.bot.botName,
+        segments: [{ type: "text" as const, data: { text: s } }],
+      }));
+      const preview = segments.slice(0, 3).map((s) => s.slice(0, 40));
+      await this.ctx.client.send_group_message({
+        group_id: groupId,
+        message: [
+          seg.forward(forwardedMsgs, {
+            title,
+            preview,
+            summary: `${segments.length} messages`,
+          }),
+        ],
+      });
+      this.obs.emit({
+        type: "reply.forward",
+        runId,
+        segments: segments.length,
+        title,
+        totalChars,
+        ok: true,
+        durationMs: Date.now() - start,
+      });
+      return true;
+    } catch (e) {
+      console.warn(
+        `[tairitsu] tone: forward send failed, falling back to segmented:`,
+        (e as Error).message,
+      );
+      this.obs.emit({
+        type: "reply.forward",
+        runId,
+        segments: segments.length,
+        title,
+        totalChars,
+        ok: false,
+        durationMs: Date.now() - start,
+      });
+      // Fallback: send each segment individually (notify already pinged, no quote/mention). Index starts at 1 (0 was notify). Don't re-run tone.
+      for (let i = 0; i < segments.length; i++) {
+        if (i > 0) await new Promise((r) => setTimeout(r, gap));
+        const sendStart = Date.now();
+        try {
+          await session.reply(segments[i]);
+          this.obs.emit({
+            type: "reply.send",
+            runId,
+            index: i + 1,
+            text: segments[i],
+            ok: true,
+            durationMs: Date.now() - sendStart,
+          });
+        } catch {
+          this.obs.emit({
+            type: "reply.send",
+            runId,
+            index: i + 1,
+            text: segments[i],
+            ok: false,
+            durationMs: Date.now() - sendStart,
+          });
+        }
+      }
+      return true; // fallback handled
+    }
+  }
+
+  private nameOf(message: Exclude<Msg, { message_scene: "temp" }>): string {
+    if (message.message_scene === "group") {
+      return (
+        message.group_member.card ||
+        message.group_member.nickname ||
+        String(message.sender_id)
+      );
+    }
+    return String(message.sender_id);
+  }
+
+  private async primeHistory(
+    scene: Scene,
+    peerId: number,
+    currentSeq: number,
+  ): Promise<void> {
+    try {
+      const r = await this.ctx.client.get_history_messages({
+        message_scene: scene,
+        peer_id: peerId,
+        limit: this.config.session.historyMax + 1,
+      });
+      const msgs: ChatMessage[] = r.messages
+        .filter(
+          (m) => m.message_seq !== currentSeq && m.message_scene !== "temp",
+        )
+        .map((m) => ({
+          senderId: m.sender_id,
+          senderName:
+            m.message_scene === "group"
+              ? m.group_member.card ||
+                m.group_member.nickname ||
+                String(m.sender_id)
+              : String(m.sender_id),
+          content: extractContent(m.segments),
+          body: extractBody(m.segments, this.selfId),
+          time: new Date(m.time * 1000),
+          seq: m.message_seq,
+        }));
+      msgs.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+      this.history.prime(peerId, msgs);
+    } catch {
+      this.history.markPrimed(peerId); // mark even on failure to avoid retrying every message
+    }
+  }
+}
+
+/**
+ * Determine whether to use merged-forward mode: group chat only + threshold enabled (>0) + draft meets threshold.
+ * Pure function by design: friend scenes never trigger, threshold=0 disables, exactly-meeting-threshold triggers.
+ */
+export function shouldForwardReply(
+  scene: string,
+  draftLength: number,
+  forwardThreshold: number,
+): boolean {
+  return (
+    scene === "group" && forwardThreshold > 0 && draftLength >= forwardThreshold
+  );
+}

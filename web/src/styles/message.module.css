@@ -1,0 +1,67 @@
+.message {
+  margin: 4px 0;
+  padding: 6px 8px;
+  border-left: 2px solid var(--border-2);
+  background: var(--bg-2);
+  border-radius: 0 4px 4px 0;
+}
+
+.role {
+  display: inline-block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  margin-bottom: 4px;
+  background: var(--bg-3);
+  color: var(--text-dim);
+}
+.role_system {
+  color: var(--red);
+}
+.role_user {
+  color: var(--green);
+}
+.role_assistant {
+  color: var(--accent);
+}
+.role_tool {
+  color: var(--yellow);
+}
+
+.textContent {
+  padding: 2px 0;
+  color: var(--text);
+}
+
+.parts {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.partText {
+  color: var(--text);
+}
+
+.partReasoning {
+  color: var(--text-dim);
+  font-style: italic;
+}
+
+.partTool {
+  border: 1px dashed var(--border-2);
+  border-radius: 3px;
+  padding: 4px 6px;
+}
+
+.partHead {
+  color: var(--yellow);
+  font-size: 12px;
+}
+
+.partFile {
+  color: var(--text-dim);
+  font-size: 12px;
+}

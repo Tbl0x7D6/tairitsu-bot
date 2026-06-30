@@ -1,0 +1,10 @@
+node_modules/
+dist/
+config.json
+data/
+*.log
+
+# frontend
+web/node_modules/
+web/dist/
+web/tsconfig.tsbuildinfo

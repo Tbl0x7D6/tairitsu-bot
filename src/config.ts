@@ -1,0 +1,319 @@
+import { readFileSync } from "node:fs";
+import type { AiPluginOptions } from "@fraqjs/plugin-ai";
+
+// Session configuration
+
+interface SessionEntry {
+  enabled: boolean;
+}
+
+export type ReasoningEffort = "low" | "medium" | "high" | "max";
+
+export interface ThinkingPreset {
+  enabled: boolean;
+  reasoningEffort?: ReasoningEffort;
+}
+
+export interface BotConfig {
+  botName: string;
+  privateChatEnabled: boolean;
+  groupChatEnabled: boolean;
+  commandAdmins: number[];
+}
+
+export interface AgentConfig {
+  maxSteps: number;
+}
+
+/**
+ * Tone pass: after the main agent produces a factually-correct draft, a fast model (flash) does a
+ * light polish that only adjusts tone/length/segmentation without changing facts.
+ * Runs in independent, minimal context; personality anchoring is strong and not diluted by main agent tool noise.
+ */
+export interface ToneConfig {
+  /** Whether enabled. Disabled means raw draft is sent as-is. */
+  enabled: boolean;
+  /** Model alias (config.ai.aliases). Default "tone"; should point to a fast model like deepseek-v4-flash. */
+  model: string;
+  /** Sampling temperature, lower = more stable, less fact drift. Default 0.3. */
+  temperature: number;
+  /** Output token cap; hard truncation to prevent overly long responses. Default 512. */
+  maxOutputTokens: number;
+  /** Segment separator; the model uses it to mark "new message starts here". Default blank line. */
+  separator: string;
+  /** Max segment count; excess segments are merged into the last one to avoid flooding. Default 4. */
+  maxSegments: number;
+  /** Min interval between consecutive sends (ms), prevents milky/QQ rate limiting. Default 500. */
+  minSegmentGapMs: number;
+  /** Only the first message quotes the trigger message; subsequent messages are bare. Default true. */
+  quoteFirstOnly: boolean;
+  /**
+   * Forward threshold (chars). In group scenes, when tone-passed draft length ≥ this value, pack the
+   * entire reply into a merged forward message (avoids flooding). 0 = disabled. Group only; friend
+   * chats are unaffected. Default 600.
+   */
+  forwardThreshold: number;
+}
+
+export interface SessionConfig {
+  historyMax: number;
+  maxMessages: number;
+}
+
+/**
+ * Memory system (observation → reflection layered, disclosed on-demand).
+ */
+export interface MemoryConfig {
+  enabled: boolean;
+  /** Memory storage directory (observations/ + reflections/ subdirectories). Default "data/memory". */
+  storageDir: string;
+  /** per_session (default) = scene isolation, private chat learnings don't surface in groups; global = cross-scene merge. */
+  scopeMode: "per_session" | "global";
+  /** Max core facts per person. Default 20. */
+  maxFactsPerUser: number;
+  /** Observation summary model alias. Default "memory" (flash). */
+  observationModel: string;
+  /** Reflection recomputation model alias. Default "memory" (flash). */
+  reflectionModel: string;
+  /** Trigger reflection when unreflected observations reach this count. Default 5. */
+  reflectThreshold: number;
+  /** Max unreflected observations to inject. Default 5. */
+  injectMaxObservations: number;
+  /** Passive group-chat observation config. */
+  conversation: ConversationConfig;
+}
+
+/** Passive group-chat observation: accumulate batch → summary observation → enough → reflection. */
+export interface ConversationConfig {
+  /** Passive group-chat observation master switch. */
+  enabled: boolean;
+  /** Char threshold: total unobserved chars reaching this triggers observation. Default 800. */
+  charThreshold: number;
+  /** Message count threshold: triggers when this many accumulate (fallback for short messages). Default 30. */
+  maxMessages: number;
+  /** Max backlog: drop oldest unobserved messages when exceeded (prevents unbounded growth). Default 100. */
+  maxBacklog: number;
+  /** Observation summary + group reflection model alias. Default "memory". */
+  model: string;
+  /** Trigger group reflection when this many conversations accumulate. Default 5. */
+  reflectThreshold: number;
+  /** Group portrait fact cap (tighter than personal; group info is noisier). Default 10. */
+  maxGroupFacts: number;
+  /** Max conversation observations to inject. Default 3. */
+  injectMax: number;
+}
+
+export interface SecurityConfig {
+  auditEnabled: boolean;
+}
+
+/**
+ * Sandbox container cgroup resource limits. The model can run arbitrary bash; without limits,
+ * fork bombs / OOM / CPU-hogging hit the host directly. Note that concurrent containers (same
+ * peer, multiple runs) stack additively; estimate host headroom as
+ * "single container limit × expected concurrency".
+ */
+export interface SandboxResources {
+  /** Memory cap (MB). 0 = unlimited. Default 1536 (headroom for xelatex + pandas). */
+  memoryMb: number;
+  /** Disable swap (MemorySwap = Memory). Default true: container paging writes to host disk, kills IO. */
+  disableSwap: boolean;
+  /** CPU core cap (can be fractional, e.g. 1.5). 0 = unlimited. Default 1. */
+  cpus: number;
+  /** Max processes, blocks fork bomb (:(){ :|:& };:). Default 256. */
+  pidsLimit: number;
+}
+
+export interface SandboxConfig {
+  /** Sandbox container image. Default tairitsu-sandbox:latest (see sandbox/Dockerfile). */
+  image: string;
+  /** Cgroup resource limits; null disables (not recommended — model runs arbitrary bash, unlimited can OOM/hog host). */
+  resources: SandboxResources | null;
+  /**
+   * Network mode: bridge (default, external access, obscura/pip/apt work)
+   * | none (fully isolated, safest, but obscura/pip/apt all broken)
+   * | host (shared stack with host, least safe).
+   */
+  networkMode: "bridge" | "none" | "host";
+  /** Drop all Linux capabilities (cap_drop ALL). Default true; sandbox needs no privileged capabilities. */
+  dropAllCaps: boolean;
+  /** no-new-privileges: prevent setuid/bin privilege escalation. Default true. */
+  noNewPrivileges: boolean;
+}
+
+export interface ObsConfig {
+  enabled: boolean;
+  /** SSE/HTTP dashboard port; 0 = no server (console sink only). */
+  port: number;
+  /**
+   * Listen address. Default "127.0.0.1" (localhost only): the dashboard has no auth and
+   * exposes all conversations/system prompts/tool results/memory. Never expose to containers or LAN.
+   * Set to "0.0.0.0" only when you need remote access.
+   */
+  bind: string;
+  /** Whether to persist each run to dataDir/<runId>.jsonl */
+  persist: boolean;
+  /** Persistence directory */
+  dataDir: string;
+  /** Persisted file TTL (days), sole retention policy; cleaned at startup + every 6 hours */
+  ttlDays: number;
+  /** Console color printing */
+  console: boolean;
+  /** Frontend build output directory (serves static assets); null = no frontend hosting */
+  webDist: string | null;
+}
+
+export interface AppConfig {
+  baseUrl: string;
+  accessToken?: string;
+  sessions: Record<string, SessionEntry>;
+  ai: AiPluginOptions;
+  thinking: Record<string, ThinkingPreset>;
+  bot: BotConfig;
+  agent: AgentConfig;
+  tone: ToneConfig;
+  session: SessionConfig;
+  memory: MemoryConfig;
+  security: SecurityConfig;
+  sandbox: SandboxConfig;
+  obs: ObsConfig;
+}
+
+// Default values
+
+const DEFAULTS = {
+  bot: {
+    botName: "tairitsu",
+    privateChatEnabled: true,
+    groupChatEnabled: true,
+    commandAdmins: [] as number[],
+  },
+  agent: { maxSteps: 16 },
+  tone: {
+    enabled: true,
+    model: "tone",
+    temperature: 0.3,
+    maxOutputTokens: 512,
+    separator: "\n\n",
+    maxSegments: 4,
+    minSegmentGapMs: 500,
+    quoteFirstOnly: true,
+    forwardThreshold: 600,
+  },
+  session: { historyMax: 20, maxMessages: 50 },
+  memory: {
+    enabled: true,
+    storageDir: "data/memory",
+    scopeMode: "per_session" as const,
+    maxFactsPerUser: 20,
+    observationModel: "memory",
+    reflectionModel: "memory",
+    reflectThreshold: 5,
+    injectMaxObservations: 5,
+    conversation: {
+      enabled: true,
+      charThreshold: 800,
+      maxMessages: 30,
+      maxBacklog: 100,
+      model: "memory",
+      reflectThreshold: 5,
+      maxGroupFacts: 10,
+      injectMax: 3,
+    },
+  },
+  security: { auditEnabled: false },
+  sandbox: {
+    image: "tairitsu-sandbox:latest",
+    resources: { memoryMb: 1536, disableSwap: true, cpus: 1, pidsLimit: 256 },
+    networkMode: "bridge" as const,
+    dropAllCaps: true,
+    noNewPrivileges: true,
+  },
+  obs: {
+    enabled: true,
+    port: 9321,
+    bind: "127.0.0.1",
+    persist: true,
+    dataDir: "data/obs",
+    ttlDays: 7,
+    console: true,
+    webDist: "web/dist",
+  },
+};
+
+// Config loading
+
+interface RawConfig {
+  baseUrl?: string;
+  accessToken?: string;
+  sessions?: Record<string, SessionEntry>;
+  ai?: AiPluginOptions;
+  thinking?: Record<string, ThinkingPreset>;
+  bot?: Partial<BotConfig>;
+  agent?: Partial<AgentConfig>;
+  tone?: Partial<ToneConfig>;
+  session?: Partial<SessionConfig>;
+  memory?: Partial<MemoryConfig>;
+  security?: Partial<SecurityConfig>;
+  sandbox?: Partial<SandboxConfig>;
+  obs?: Partial<ObsConfig>;
+}
+
+export function loadConfig(path = "config.json"): AppConfig {
+  const raw = JSON.parse(readFileSync(path, "utf-8")) as RawConfig;
+  return resolveConfig(raw);
+}
+
+/** Merge raw JSON with defaults into a complete config object. */
+export function resolveConfig(raw: RawConfig): AppConfig {
+  const ai = raw.ai;
+  if (!ai) throw new Error("config.json: missing ai config block");
+  return {
+    baseUrl: raw.baseUrl ?? "http://localhost:3000",
+    accessToken: raw.accessToken,
+    sessions: raw.sessions ?? {},
+    ai,
+    thinking: raw.thinking ?? {
+      agent: { enabled: true, reasoningEffort: "high" },
+    },
+    bot: { ...DEFAULTS.bot, ...raw.bot },
+    agent: { ...DEFAULTS.agent, ...raw.agent },
+    tone: { ...DEFAULTS.tone, ...raw.tone },
+    session: { ...DEFAULTS.session, ...raw.session },
+    memory: {
+      ...DEFAULTS.memory,
+      ...raw.memory,
+      conversation: {
+        ...DEFAULTS.memory.conversation,
+        ...raw.memory?.conversation,
+      },
+    },
+    security: { ...DEFAULTS.security, ...raw.security },
+    sandbox: {
+      image: DEFAULTS.sandbox.image,
+      ...raw.sandbox,
+      // resources is a nested object + nullable; shallow merge would replace entirely, so deep-merge manually.
+      resources:
+        raw.sandbox?.resources === undefined
+          ? DEFAULTS.sandbox.resources
+          : raw.sandbox.resources === null
+            ? null
+            : { ...DEFAULTS.sandbox.resources, ...raw.sandbox.resources },
+      networkMode: raw.sandbox?.networkMode ?? DEFAULTS.sandbox.networkMode,
+      dropAllCaps: raw.sandbox?.dropAllCaps ?? DEFAULTS.sandbox.dropAllCaps,
+      noNewPrivileges:
+        raw.sandbox?.noNewPrivileges ?? DEFAULTS.sandbox.noNewPrivileges,
+    },
+    obs: { ...DEFAULTS.obs, ...raw.obs },
+  };
+}
+
+/** Return all enabled session IDs. Empty set means allow all. */
+export function getEnabledIds(config: AppConfig): Set<number> {
+  return new Set(
+    Object.entries(config.sessions)
+      .filter(([, e]) => e.enabled)
+      .map(([id]) => Number(id))
+      .filter((id) => !Number.isNaN(id)),
+  );
+}

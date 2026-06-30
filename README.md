@@ -1,0 +1,90 @@
+# Tairitsu-bot
+
+LLM-powered QQ chatbot based on **fraq** (Milky protocol) + **Vercel AI SDK** (`ToolLoopAgent`) + **Docker sandbox**.
+
+## Architecture
+
+```
+QQ ─(milky)→ fraq Context ─ ctx.on("message_receive") → App.handle
+  Gate (scene/@/enabled) → preprocess (multi-user merge) → buildTools (by scene/permissions)
+  → ToolLoopAgent(AiService.model) ─ runner consumes fullStream → obs events
+    Tools: read/write/bash (Docker sandbox) · QQ (info/history/recall/admin) · send/upload
+  → session.reply() back to QQ
+  Full process emit → obs bus → console + SSE dashboard (localhost:9321)
+```
+
+## Setup
+
+```bash
+pnpm install
+pnpm sandbox:build    # Build sandbox image
+pnpm dev              # Start with tsx watch; dashboard at http://localhost:9321
+pnpm build && pnpm start
+```
+
+## Configuration
+
+Create `config.json` at project root:
+
+```json
+{
+  "baseUrl": "http://localhost:3000",
+  "accessToken": "<fraq access token>",
+  "ai": {
+    "providers": {
+      "deepseek": { "sdk": "@ai-sdk/deepseek", "models": ["deepseek-v4-pro"] }
+    },
+    "aliases": {
+      "agent": "deepseek/deepseek-v4-pro",
+      "tone": "deepseek/deepseek-v4-flash",
+      "memory": "deepseek/deepseek-v4-flash"
+    }
+  },
+  "sessions": {}
+}
+```
+
+All fields have sensible defaults; see `src/config.ts` for the full schema.
+
+## Sandbox
+
+The default image `tairitsu-sandbox:latest` (built from `sandbox/Dockerfile`) includes Python 3 (numpy, scipy, matplotlib, seaborn, pandas, sympy, Pillow, requests, beautifulsoup4, lxml, openpyxl), curl, git, CJK fonts, LaTeX (xelatex + ctex), and [obscura](https://github.com/h4ckf0r0day/obscura) (headless browser). PEP 668 is lifted so `pip install` works inside the container.
+
+Containers are hardened by default: cgroup resource limits (memory/cpu/pids), cap_drop ALL, no-new-privileges, and configurable network mode (bridge/none/host).
+
+## Dashboard
+
+Each message processing is a `run`. All events carry `runId` for aggregation: `agent.step`, `llm.request` (actual wire-level prompts), `llm.reasoning`, `llm.text`, `tool.call`, `tool.result`, `reply`, usage, etc.
+
+- **Console**: color-coded development output
+- **Persistence**: per-run JSONL files in `data/obs/`, TTL-based cleanup (default 7 days), replay on restart
+- **HTTP/SSE** (port 9321): `GET /api/snapshot`, `GET /api/runs/:id`, `GET /events` (SSE with Last-Event-ID resume)
+- **Web frontend** (`web/`): React + TypeScript + Vite; run list, step accordion, request message tree viewer, tone pass comparison. Build with `pnpm web:build`
+
+## Tone Pass
+
+After the main agent produces a draft, a second fast model (non-thinking, low temperature) rewrites it in-character and optionally splits it into multiple messages. Configure via `config.tone`: model, temperature, max messages, segment gap, forward threshold for long group replies.
+
+## Modules
+
+| Module            | Purpose                                                         |
+| ----------------- | --------------------------------------------------------------- |
+| `src/config.ts`   | Config loading, defaults, validation                            |
+| `src/ai.ts`       | fraq plugin: AI model management                                |
+| `src/app.ts`      | Core: message handling pipeline                                 |
+| `src/bot.ts`      | Bot wiring (plugin install, obs server, handlers)               |
+| `src/index.ts`    | Entry point                                                     |
+| `src/agent/`      | Agent creation, runner, tone pass                               |
+| `src/memory/`     | Memory system (observe/reflect/inject/recall/conversation)      |
+| `src/obs/`        | Observability (events, bus, persistence, console, HTTP/SSE)     |
+| `src/preprocess/` | Chat message merging for context                                |
+| `src/prompt/`     | System prompts (persona, tone)                                  |
+| `src/sandbox/`    | Docker sandbox (creation, exec, file ops, hardening)            |
+| `src/session/`    | Rolling history cache                                           |
+| `src/tools/`      | Agent tools (bash, read, write, QQ API, send, download, vision) |
+| `src/util/`       | Segments, handle registry                                       |
+| `web/`            | Dashboard frontend                                              |
+
+## License
+
+MIT

@@ -1,0 +1,53 @@
+{
+  "name": "tairitsu-bot",
+  "version": "1.0.0",
+  "description": "",
+  "type": "module",
+  "main": "./dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "web:dev": "pnpm -C web dev",
+    "web:build": "pnpm -C web build",
+    "sandbox:build": "docker build -t tairitsu-sandbox:latest sandbox/",
+    "prepare": "simple-git-hooks"
+  },
+  "simple-git-hooks": {
+    "pre-commit": "pnpm lint-staged"
+  },
+  "lint-staged": {
+    "*": "prettier --write --ignore-unknown"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "packageManager": "pnpm@10.33.2",
+  "dependencies": {
+    "@ai-sdk/deepseek": "^2.0.42",
+    "@ai-sdk/openai": "^3.0.78",
+    "@fraqjs/fraq": "^0.11.0",
+    "@fraqjs/plugin-ai": "^0.1.1",
+    "ai": "^6.0.216",
+    "dockerode": "^5.0.1",
+    "tar-stream": "^3.2.0",
+    "zod": "^4.4.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "simple-git-hooks"
+    ]
+  },
+  "devDependencies": {
+    "@types/dockerode": "^4.0.1",
+    "@types/node": "^26.0.1",
+    "@types/tar-stream": "^3.1.4",
+    "lint-staged": "^17.0.8",
+    "prettier": "^3.9.4",
+    "simple-git-hooks": "^2.13.1",
+    "tsx": "^4.22.4",
+    "typescript": "^6.0.3"
+  }
+}

@@ -1,0 +1,316 @@
+/* 记忆管理页：列表 + 编辑器双栏。tab 在父级 sidebar head，本组件占满 nav+main 区。 */
+.wrap {
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+
+/* 左：列表 */
+.listPane {
+  width: 300px;
+  min-width: 300px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+
+.listHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.subtabs {
+  display: flex;
+  gap: 2px;
+}
+.subtab {
+  background: none;
+  border: 1px solid transparent;
+  color: var(--text-dim);
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12px;
+  font-family: var(--mono);
+}
+.subtab:hover {
+  color: var(--text);
+}
+.subtabActive {
+  color: var(--accent);
+  background: var(--bg-3);
+  border-color: var(--border-2);
+}
+
+.refresh {
+  margin-left: auto;
+  background: none;
+  border: 1px solid var(--border-2);
+  border-radius: 4px;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 2px 8px;
+  font-size: 13px;
+}
+.refresh:hover {
+  color: var(--accent);
+}
+
+.search {
+  margin: 8px 10px;
+  padding: 6px 8px;
+  background: var(--bg-2);
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.error {
+  margin: 0 10px;
+  color: var(--red);
+  font-size: 12px;
+}
+
+.list {
+  flex: 1;
+  overflow: auto;
+}
+
+.empty {
+  padding: 20px;
+  color: var(--text-dim);
+  text-align: center;
+  font-size: 12px;
+}
+
+.item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-left: 2px solid transparent;
+  padding: 8px 12px;
+  cursor: pointer;
+  color: var(--text);
+  font-family: var(--mono);
+}
+.item:hover {
+  background: var(--bg-2);
+}
+.itemActive {
+  background: var(--bg-3);
+  border-left-color: var(--accent);
+}
+
+.itemLine1 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.itemScene {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.factCount {
+  color: var(--yellow);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.itemMeta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.itemKey {
+  opacity: 0.6;
+}
+
+/* 右：编辑器 */
+.editorPane {
+  flex: 1;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  color: var(--text-dim);
+}
+
+.editor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding: 12px 16px;
+}
+
+.editorHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.editorTitle {
+  margin: 0;
+  font-size: 15px;
+  color: var(--accent);
+}
+.editorSub {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.editorHint {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+}
+
+/* 结构化行编辑：每条 fact 一行（日期 + 文本 + 删除）*/
+.factList {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-right: 4px;
+}
+.factRow {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.dateInput {
+  width: 140px;
+  flex-shrink: 0;
+  background: var(--bg-2);
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  color-scheme: dark;
+}
+.dateInput:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.textInput {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-2);
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.textInput:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.rowDel {
+  flex-shrink: 0;
+  background: none;
+  border: 1px solid var(--border-2);
+  border-radius: 6px;
+  color: var(--text-dim);
+  cursor: pointer;
+  padding: 0 10px;
+  font-size: 16px;
+  line-height: 1;
+}
+.rowDel:hover {
+  color: var(--red);
+  border-color: var(--red);
+}
+
+.editorActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+}
+.saveBtn {
+  background: var(--accent);
+  border: none;
+  color: #0d1117;
+  padding: 6px 18px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 13px;
+  font-weight: 600;
+}
+.saveBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.addBtn {
+  background: none;
+  border: 1px solid var(--border-2);
+  color: var(--text);
+  padding: 5px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.addBtn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.addBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.delBtn {
+  background: none;
+  border: 1px solid var(--red);
+  color: var(--red);
+  padding: 5px 14px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.delBtn:hover:not(:disabled) {
+  background: var(--red);
+  color: #fff;
+}
+.delBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.msg {
+  font-size: 12px;
+  color: var(--green);
+}
+.dirtyMark {
+  font-size: 11px;
+  color: var(--yellow);
+}
