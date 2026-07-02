@@ -2,7 +2,7 @@
   "baseUrl": "http://localhost:3000",
   "accessToken": "",
   "sessions": {
-    "123456789": { "enabled": true },
+    "123456789": { "enabled": true, "admins": [10001, 10002] },
     "987654321": { "enabled": false }
   },
   "ai": {
@@ -39,8 +39,7 @@
   "bot": {
     "botName": "tairitsu",
     "privateChatEnabled": true,
-    "groupChatEnabled": true,
-    "commandAdmins": []
+    "groupChatEnabled": true
   },
   "agent": { "maxSteps": 32 },
   "tone": {

@@ -5,6 +5,9 @@ import type { AiPluginOptions } from "@fraqjs/plugin-ai";
 
 interface SessionEntry {
   enabled: boolean;
+  /** QQ numbers of this group's "masters". Only effective when the bot itself is an admin/owner in the
+   *  group: group-management tools (kick/mute/rename) mount only when the bot has permission. */
+  admins?: number[];
 }
 
 export type ReasoningEffort = "low" | "medium" | "high" | "max";
@@ -18,7 +21,6 @@ export interface BotConfig {
   botName: string;
   privateChatEnabled: boolean;
   groupChatEnabled: boolean;
-  commandAdmins: number[];
 }
 
 export interface AgentConfig {
@@ -186,7 +188,6 @@ const DEFAULTS = {
     botName: "tairitsu",
     privateChatEnabled: true,
     groupChatEnabled: true,
-    commandAdmins: [] as number[],
   },
   agent: { maxSteps: 16 },
   tone: {

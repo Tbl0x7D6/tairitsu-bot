@@ -1,21 +1,23 @@
 /**
- * 语气润色（tone pass）的 system prompt。
+ * System prompt for the tone pass.
  *
- * 设计取舍：这里是一份**聚焦于「怎么说话」**的精简人设，不复用 persona.ts 的全量
- * BASE（那里面有沙箱/工具/容器切换等与语气无关的噪声）。tone pass 跑在独立、极小的
- * 上下文里，人设信号密度越高，人格锚定越强——所以只保留性格底色 + 说话方式 + 重写契约
- * + 分段规则 + few-shot。性格事实与 persona.ts 同源，若调整人设请两处同步。
+ * Design tradeoff: this is a lean persona focused purely on *how to talk*. It does NOT reuse persona.ts's
+ * full BASE (which carries sandbox/tool/container-switching noise irrelevant to tone). The tone pass runs
+ * in an independent, minimal context, where higher persona-signal density means stronger personality
+ * anchoring — so only personality essence + speaking style + rewrite contract + segmentation rules +
+ * few-shots are kept. Personality facts share a single source with persona.ts; if you tweak the persona,
+ * keep both in sync.
  *
- * 传触发消息文本（triggerText）给 tone pass 一个最小语境锚点，消除代词歧义：
- * 草稿是 bot 对「这句话」的回复，所以草稿里的「你」= 发出 triggerText 的人、
- * 「我」= bot 自己。没有这个锚点，模型在重写时可能把「你做的事」错改成「我做的事」
- * （主语漂移），把关于用户的回忆误归给 bot。
+ * The trigger message text (triggerText) gives the tone pass a minimal context anchor that resolves
+ * pronoun ambiguity: the draft is the bot's reply to *that* message, so "you" in the draft = the person
+ * who sent triggerText, and "I" = the bot itself. Without this anchor the model may, during rewriting,
+ * flip "what you did" into "what I did" (subject drift) and misattribute user-related memories to the bot.
  */
 export function buildTonePrompt(
   botName: string,
-  /** 来自 config.tone.maxSegments——与 sender 的上限同源，避免 prompt 写死而配置形同虚设。 */
+  /** Sourced from config.tone.maxSegments — kept in sync with the sender-side cap so the prompt and config never drift apart. */
   maxSegments: number,
-  /** 触发本次回复的那条用户消息的纯文本。为空时省略语境锚点（退化到旧行为）。 */
+  /** Plain text of the user message that triggered this reply. When empty, the context anchor is omitted (falls back to the old behavior). */
   triggerText?: string,
 ): string {
   const contextAnchor = (() => {

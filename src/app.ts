@@ -43,7 +43,6 @@ type Msg = milky.IncomingMessage;
 export class App {
   selfId = 0;
   private readonly enabledIds: Set<number>;
-  private readonly admins: Set<number>;
   private readonly history: HistoryCache;
   private memory?: Memory;
 
@@ -58,7 +57,6 @@ export class App {
     private readonly obs: Obs,
   ) {
     this.enabledIds = getEnabledIds(config);
-    this.admins = new Set(config.bot.commandAdmins);
     this.history = new HistoryCache(config.session.historyMax);
   }
 
@@ -200,6 +198,13 @@ export class App {
     const manager = containerRegistry.get(o.peerId);
     const scope = new RunScope(manager);
     try {
+      // Bot's own group authority (admin/owner?) decides whether group-management tools mount and
+      // whether session masters take effect. Fetched live each run (protocol client caches member info,
+      // so it's cheap); degrades to non-admin on fetch failure (tools simply won't mount — never falsely escalate).
+      const { botIsAdmin, masters } =
+        o.scene === "group" && o.groupId != null
+          ? await this.resolveGroupAuthority(o.groupId)
+          : { botIsAdmin: false, masters: new Set<number>() };
       const qq: QQContext = {
         client: this.ctx.client,
         scene: o.scene,
@@ -207,7 +212,7 @@ export class App {
         peerId: o.peerId,
         senderId: o.senderId,
         groupId: o.groupId,
-        isAdmin: this.admins.has(o.senderId),
+        botIsAdmin,
       };
       const tools = buildTools({
         qq,
@@ -244,6 +249,9 @@ export class App {
           selfId: this.selfId,
           scene: o.scene,
           groupId: o.groupId,
+          botIsAdmin,
+          senderId: o.senderId,
+          senderIsMaster: botIsAdmin && masters.has(o.senderId),
         },
         memorySection,
       );
@@ -551,6 +559,33 @@ export class App {
       );
     }
     return String(message.sender_id);
+  }
+
+  /**
+   * Resolve the bot's authority in a group: its own role (admin/owner?) and the session-configured
+   * masters. masters only take effect when the bot itself is admin/owner, so they're returned empty
+   * otherwise. Bot role is fetched live each run (the protocol client caches member info, so this is
+   * cheap); on fetch failure we degrade to non-admin (group-management tools simply won't mount —
+   * never falsely escalate).
+   */
+  private async resolveGroupAuthority(
+    groupId: number,
+  ): Promise<{ botIsAdmin: boolean; masters: Set<number> }> {
+    let botIsAdmin = false;
+    try {
+      const r = await this.ctx.client.get_group_member_info({
+        group_id: groupId,
+        user_id: this.selfId,
+        no_cache: false,
+      });
+      botIsAdmin = r.member.role === "owner" || r.member.role === "admin";
+    } catch {
+      // Degrade safely: unknown role → not admin.
+    }
+    const masters = new Set<number>(
+      botIsAdmin ? (this.config.sessions[String(groupId)]?.admins ?? []) : [],
+    );
+    return { botIsAdmin, masters };
   }
 
   private async primeHistory(
