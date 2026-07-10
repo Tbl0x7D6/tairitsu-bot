@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { seg, type Context, type milky } from "@fraqjs/fraq";
 import { AiService } from "@fraqjs/plugin-ai";
 import type { AppConfig } from "./config.js";
-import { getEnabledIds } from "./config.js";
+import { getEnabledIds, NUDGE_REPLY_WEIGHT_TOTAL } from "./config.js";
 import type { Obs } from "./obs/index.js";
 import { containerRegistry } from "./sandbox/registry.js";
 import { RunScope } from "./sandbox/manager.js";
@@ -134,6 +134,35 @@ export class App {
       historySnapshot,
       triggerMsg,
     });
+  };
+
+  /** Registered on ctx.on("group_nudge"). Responds only when this bot is poked. */
+  handleGroupNudge = async (event: milky.GroupNudgeEvent): Promise<void> => {
+    const {
+      group_id: groupId,
+      sender_id: senderId,
+      receiver_id: receiverId,
+    } = event.data;
+
+    if (senderId === this.selfId) return;
+    if (receiverId !== this.selfId) return;
+    if (this.enabledIds.size > 0 && !this.enabledIds.has(groupId)) return;
+    if (!this.config.bot.groupChatEnabled) return;
+
+    const message = this.pickNudgeReply(groupId);
+    if (!message) return;
+
+    try {
+      await this.ctx.client.send_group_message({
+        group_id: groupId,
+        message: [{ type: "text", data: { text: message } }],
+      });
+    } catch (e) {
+      console.warn(
+        `[tairitsu] group_nudge: failed to send reply to group ${groupId}:`,
+        (e as Error).message,
+      );
+    }
   };
 
   // Gate & trigger logic
@@ -568,6 +597,21 @@ export class App {
    * cheap); on fetch failure we degrade to non-admin (group-management tools simply won't mount —
    * never falsely escalate).
    */
+  private pickNudgeReply(groupId: number): string | undefined {
+    const config = this.config.sessions[String(groupId)]?.nudgeReplies;
+    if (!config || config.enabled === false) return undefined;
+
+    const roll = Math.floor(Math.random() * NUDGE_REPLY_WEIGHT_TOTAL) + 1;
+    let cursor = 0;
+    for (const entry of config.messages) {
+      cursor += entry.weight;
+      if (roll <= cursor) return entry.message;
+    }
+
+    // Config is validated on startup, but keep a safe fallback in case the object is mutated at runtime.
+    return config.messages.at(-1)?.message;
+  }
+
   private async resolveGroupAuthority(
     groupId: number,
   ): Promise<{ botIsAdmin: boolean; masters: Set<number> }> {

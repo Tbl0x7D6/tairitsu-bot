@@ -3,11 +3,29 @@ import type { AiPluginOptions } from "@fraqjs/plugin-ai";
 
 // Session configuration
 
-interface SessionEntry {
+export const NUDGE_REPLY_WEIGHT_TOTAL = 1000;
+
+export interface GroupNudgeReplyEntry {
+  /** Plain text message to send when this entry is selected. */
+  message: string;
+  /** Probability weight. All enabled entries in one group must add up to NUDGE_REPLY_WEIGHT_TOTAL. */
+  weight: number;
+}
+
+export interface GroupNudgeReplyConfig {
+  /** Defaults to true when this block is present. */
+  enabled?: boolean;
+  /** Weighted reply candidates. Weights must be positive integers and sum to 1000 per group. */
+  messages: GroupNudgeReplyEntry[];
+}
+
+export interface SessionEntry {
   enabled: boolean;
   /** QQ numbers of this group's "masters". Only effective when the bot itself is an admin/owner in the
    *  group: group-management tools (kick/mute/rename) mount only when the bot has permission. */
   admins?: number[];
+  /** Per-group weighted replies for group_nudge events that poke this bot. */
+  nudgeReplies?: GroupNudgeReplyConfig;
 }
 
 export type ReasoningEffort = "low" | "medium" | "high" | "max";
@@ -269,10 +287,12 @@ export function loadConfig(path = "config.json"): AppConfig {
 export function resolveConfig(raw: RawConfig): AppConfig {
   const ai = raw.ai;
   if (!ai) throw new Error("config.json: missing ai config block");
+  const sessions = raw.sessions ?? {};
+  validateNudgeReplyConfigs(sessions);
   return {
     baseUrl: raw.baseUrl ?? "http://localhost:3000",
     accessToken: raw.accessToken,
-    sessions: raw.sessions ?? {},
+    sessions,
     ai,
     thinking: raw.thinking ?? {
       agent: { enabled: true, reasoningEffort: "high" },
@@ -317,4 +337,37 @@ export function getEnabledIds(config: AppConfig): Set<number> {
       .map(([id]) => Number(id))
       .filter((id) => !Number.isNaN(id)),
   );
+}
+
+function validateNudgeReplyConfigs(sessions: Record<string, SessionEntry>): void {
+  for (const [id, session] of Object.entries(sessions)) {
+    const config = session.nudgeReplies;
+    if (!config || config.enabled === false) continue;
+    if (!Array.isArray(config.messages) || config.messages.length === 0) {
+      throw new Error(
+        `config.json: sessions.${id}.nudgeReplies.messages must contain at least one message`,
+      );
+    }
+
+    let total = 0;
+    for (const [index, entry] of config.messages.entries()) {
+      if (!Number.isInteger(entry.weight) || entry.weight <= 0) {
+        throw new Error(
+          `config.json: sessions.${id}.nudgeReplies.messages[${index}].weight must be a positive integer`,
+        );
+      }
+      if (typeof entry.message !== "string" || entry.message.trim() === "") {
+        throw new Error(
+          `config.json: sessions.${id}.nudgeReplies.messages[${index}].message must be a non-empty string`,
+        );
+      }
+      total += entry.weight;
+    }
+
+    if (total !== NUDGE_REPLY_WEIGHT_TOTAL) {
+      throw new Error(
+        `config.json: sessions.${id}.nudgeReplies weights must add up to ${NUDGE_REPLY_WEIGHT_TOTAL} (got ${total})`,
+      );
+    }
+  }
 }

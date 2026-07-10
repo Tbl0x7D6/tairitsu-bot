@@ -46,6 +46,25 @@ Create `config.json` at project root:
 
 All fields have sensible defaults; see `src/config.ts` for the full schema.
 
+Per-group poke replies can be configured under `sessions.<groupId>.nudgeReplies`. The bot only responds when it is the receiver of a `group_nudge` event. Each group's `messages[].weight` values must add up to `1000`, so the weights are direct probabilities in ‰:
+
+```json
+{
+  "sessions": {
+    "123456789": {
+      "enabled": true,
+      "nudgeReplies": {
+        "messages": [
+          { "message": "戳我干嘛？", "weight": 700 },
+          { "message": "在哦。", "weight": 250 },
+          { "message": "再戳就要反击了。", "weight": 50 }
+        ]
+      }
+    }
+  }
+}
+```
+
 ## Sandbox
 
 The default image `tairitsu-sandbox:latest` (built from `sandbox/Dockerfile`) includes Python 3 (numpy, scipy, matplotlib, seaborn, pandas, sympy, Pillow, requests, beautifulsoup4, lxml, openpyxl), curl, git, CJK fonts, LaTeX (xelatex + ctex), and [obscura](https://github.com/h4ckf0r0day/obscura) (headless browser). PEP 668 is lifted so `pip install` works inside the container.

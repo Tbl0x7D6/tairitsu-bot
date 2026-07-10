@@ -27,6 +27,7 @@ export async function startBot(
       () => app.memorySystem,
     );
   ctx.on("message_receive", app.handle);
+  ctx.on("group_nudge", app.handleGroupNudge);
   await ctx.start(); // apply plugins (provide AiService) + start event stream
   return app;
 }
