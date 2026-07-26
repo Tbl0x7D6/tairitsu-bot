@@ -80,15 +80,31 @@ export interface SessionConfig {
   maxMessages: number;
 }
 
+/** Shared Kysely/SQLite infrastructure for memory and message history. */
+export interface DatabaseConfig {
+  /** SQLite path used by all Kysely-backed plugins. */
+  path: string;
+  /** SQLite VACUUM interval in minutes; 0 disables. Default 1440 (daily). */
+  autoVacuumIntervalMinutes: number;
+}
+
+export interface MessageStoreConfig {
+  enabled: boolean;
+  /** Persist recall events so recalled messages disappear from local lookups. */
+  listenRecall: boolean;
+  autoFlush: {
+    enabled: boolean;
+    intervalMinutes: number;
+    /** Retention window for raw Milky messages. */
+    maxAgeDays: number;
+  };
+}
+
 /**
  * Memory system (observation → reflection layered, disclosed on-demand).
  */
 export interface MemoryConfig {
   enabled: boolean;
-  /** SQLite database path managed by KyselyPlugin. Default "data/memory.sqlite". */
-  databasePath: string;
-  /** SQLite VACUUM interval in minutes; 0 disables. Default 1440 (daily). */
-  autoVacuumIntervalMinutes: number;
   /** per_session (default) = scene isolation, private chat learnings don't surface in groups; global = cross-scene merge. */
   scopeMode: "per_session" | "global";
   /** Max core facts per person. Default 20. */
@@ -195,6 +211,8 @@ export interface AppConfig {
   agent: AgentConfig;
   tone: ToneConfig;
   session: SessionConfig;
+  database: DatabaseConfig;
+  messageStore: MessageStoreConfig;
   memory: MemoryConfig;
   security: SecurityConfig;
   sandbox: SandboxConfig;
@@ -222,10 +240,21 @@ const DEFAULTS = {
     forwardThreshold: 600,
   },
   session: { historyMax: 20, maxMessages: 50 },
+  database: {
+    path: "data/memory.sqlite",
+    autoVacuumIntervalMinutes: 1440,
+  },
+  messageStore: {
+    enabled: true,
+    listenRecall: true,
+    autoFlush: {
+      enabled: true,
+      intervalMinutes: 60,
+      maxAgeDays: 30,
+    },
+  },
   memory: {
     enabled: true,
-    databasePath: "data/memory.sqlite",
-    autoVacuumIntervalMinutes: 1440,
     scopeMode: "per_session" as const,
     maxFactsPerUser: 20,
     observationModel: "memory",
@@ -275,6 +304,10 @@ interface RawConfig {
   agent?: Partial<AgentConfig>;
   tone?: Partial<ToneConfig>;
   session?: Partial<SessionConfig>;
+  database?: Partial<DatabaseConfig>;
+  messageStore?: Omit<Partial<MessageStoreConfig>, "autoFlush"> & {
+    autoFlush?: Partial<MessageStoreConfig["autoFlush"]>;
+  };
   memory?: Partial<MemoryConfig>;
   security?: Partial<SecurityConfig>;
   sandbox?: Partial<SandboxConfig>;
@@ -292,6 +325,15 @@ export function resolveConfig(raw: RawConfig): AppConfig {
   if (!ai) throw new Error("config.json: missing ai config block");
   const sessions = raw.sessions ?? {};
   validateNudgeReplyConfigs(sessions);
+  const database: DatabaseConfig = { ...DEFAULTS.database, ...raw.database };
+  const messageStore: MessageStoreConfig = {
+    ...DEFAULTS.messageStore,
+    ...raw.messageStore,
+    autoFlush: {
+      ...DEFAULTS.messageStore.autoFlush,
+      ...raw.messageStore?.autoFlush,
+    },
+  };
   const memory: MemoryConfig = {
     ...DEFAULTS.memory,
     ...raw.memory,
@@ -300,14 +342,28 @@ export function resolveConfig(raw: RawConfig): AppConfig {
       ...raw.memory?.conversation,
     },
   };
-  if (!memory.databasePath.trim())
-    throw new Error("config.json: memory.databasePath must not be empty");
+  if (!database.path.trim())
+    throw new Error("config.json: database.path must not be empty");
   if (
-    !Number.isFinite(memory.autoVacuumIntervalMinutes) ||
-    memory.autoVacuumIntervalMinutes < 0
+    !Number.isFinite(database.autoVacuumIntervalMinutes) ||
+    database.autoVacuumIntervalMinutes < 0
   )
     throw new Error(
-      "config.json: memory.autoVacuumIntervalMinutes must be a non-negative number",
+      "config.json: database.autoVacuumIntervalMinutes must be a non-negative number",
+    );
+  if (
+    !Number.isFinite(messageStore.autoFlush.intervalMinutes) ||
+    messageStore.autoFlush.intervalMinutes <= 0
+  )
+    throw new Error(
+      "config.json: messageStore.autoFlush.intervalMinutes must be a positive number",
+    );
+  if (
+    !Number.isFinite(messageStore.autoFlush.maxAgeDays) ||
+    messageStore.autoFlush.maxAgeDays < 0
+  )
+    throw new Error(
+      "config.json: messageStore.autoFlush.maxAgeDays must be a non-negative number",
     );
   return {
     baseUrl: raw.baseUrl ?? "http://localhost:3000",
@@ -321,6 +377,8 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     agent: { ...DEFAULTS.agent, ...raw.agent },
     tone: { ...DEFAULTS.tone, ...raw.tone },
     session: { ...DEFAULTS.session, ...raw.session },
+    database,
+    messageStore,
     memory,
     security: { ...DEFAULTS.security, ...raw.security },
     sandbox: {

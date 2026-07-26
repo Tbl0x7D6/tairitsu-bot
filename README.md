@@ -84,24 +84,32 @@ Each message processing is a `run`. All events carry `runId` for aggregation: `a
 
 After the main agent produces a draft, a second fast model (non-thinking, low temperature) rewrites it in-character and optionally splits it into multiple messages. Configure via `config.tone`: model, temperature, max messages, segment gap, forward threshold for long group replies.
 
+## Persistence layers
+
+- `@fraqjs/plugin-message-store` stores raw Milky messages in the shared SQLite database. It serves local `get_message` and `get_history_messages` lookups first, refreshes temporary resource URLs on read, and falls back to Milky when no local row exists. The default retention is 30 days.
+- `HistoryCache` remains the in-process rolling prompt cache. It isolates each active peer and avoids rebuilding the prompt on every message.
+- `src/memory/` stores distilled observations and reflections for long-term recall. MessageStore does not replace reflection memory.
+- Tool calls, model messages, and other agent-internal history belong to the observability store under `data/obs/`; they are not written to MessageStore.
+
 ## Modules
 
-| Module            | Purpose                                                         |
-| ----------------- | --------------------------------------------------------------- |
-| `src/config.ts`   | Config loading, defaults, validation                            |
-| `src/app.ts`      | Core: message handling pipeline                                 |
-| `src/bot.ts`      | Bot wiring (plugin install, obs server, handlers)               |
-| `src/index.ts`    | Entry point                                                     |
-| `src/agent/`      | Agent creation, runner, tone pass                               |
-| `src/memory/`     | Memory system (observe/reflect/inject/recall/conversation)      |
-| `src/obs/`        | Observability (events, bus, persistence, console, HTTP/SSE)     |
-| `src/preprocess/` | Chat message merging for context                                |
-| `src/prompt/`     | System prompts (persona, tone)                                  |
-| `src/sandbox/`    | Docker sandbox (creation, exec, file ops, hardening)            |
-| `src/session/`    | Rolling history cache                                           |
-| `src/tools/`      | Agent tools (bash, read, write, QQ API, send, download, vision) |
-| `src/util/`       | Segments, handle registry                                       |
-| `web/`            | Dashboard frontend                                              |
+| Module               | Purpose                                                         |
+| -------------------- | --------------------------------------------------------------- |
+| `src/config.ts`      | Config loading, defaults, validation                            |
+| `src/app.ts`         | Core: message handling pipeline                                 |
+| `src/bot.ts`         | Bot wiring (plugin install, obs server, handlers)               |
+| `src/index.ts`       | Entry point                                                     |
+| `src/agent/`         | Agent creation, runner, tone pass                               |
+| `src/memory/`        | Memory system (observe/reflect/inject/recall/conversation)      |
+| `src/message-store/` | Outgoing-message durability adapter for the official store      |
+| `src/obs/`           | Observability (events, bus, persistence, console, HTTP/SSE)     |
+| `src/preprocess/`    | Chat message merging for context                                |
+| `src/prompt/`        | System prompts (persona, tone)                                  |
+| `src/sandbox/`       | Docker sandbox (creation, exec, file ops, hardening)            |
+| `src/session/`       | Rolling history cache                                           |
+| `src/tools/`         | Agent tools (bash, read, write, QQ API, send, download, vision) |
+| `src/util/`          | Message predicates and project-owned memory/recall XML          |
+| `web/`               | Dashboard frontend                                              |
 
 ## License
 

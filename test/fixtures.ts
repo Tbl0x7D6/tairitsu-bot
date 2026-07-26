@@ -52,6 +52,7 @@ export function createTestConfig(
   model: MockLanguageModelV4,
   overrides: {
     memoryEnabled?: boolean;
+    messageStoreEnabled?: boolean;
     sessions?: AppConfig["sessions"];
   } = {},
 ): AppConfig {
@@ -69,10 +70,16 @@ export function createTestConfig(
     },
     thinking: { agent: { enabled: false } },
     tone: { enabled: false },
+    database: {
+      path: ":memory:",
+      autoVacuumIntervalMinutes: 0,
+    },
+    messageStore: {
+      enabled: overrides.messageStoreEnabled ?? false,
+      autoFlush: { enabled: false },
+    },
     memory: {
       enabled: overrides.memoryEnabled ?? false,
-      databasePath: ":memory:",
-      autoVacuumIntervalMinutes: 0,
     },
     obs: {
       enabled: false,

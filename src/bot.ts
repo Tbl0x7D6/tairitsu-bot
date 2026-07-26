@@ -1,12 +1,14 @@
 import { Context } from "@fraqjs/fraq";
 import AiPlugin from "@fraqjs/plugin-ai";
 import KyselyPlugin from "@fraqjs/plugin-kysely";
+import MessageStorePlugin from "@fraqjs/plugin-message-store";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AppConfig } from "./config.js";
 import { createObs, startObsServer, type Obs } from "./obs/index.js";
 import { App } from "./app.js";
 import { MemoryPlugin, MemorySchemaPlugin } from "./memory/plugin.js";
+import { OutgoingMessageStorePlugin } from "./message-store/outbox-plugin.js";
 
 /**
  * Wire a Fraq Context into a complete bot. Plugin startup initializes AI and the SQLite schema
@@ -19,16 +21,25 @@ export async function startBot(
 ): Promise<App> {
   ctx.install(AiPlugin, config.ai);
   const app = new App(ctx, config, obs);
-  if (config.memory.enabled) {
-    if (config.memory.databasePath !== ":memory:")
-      mkdirSync(dirname(config.memory.databasePath), { recursive: true });
+  if (config.memory.enabled || config.messageStore.enabled) {
+    if (config.database.path !== ":memory:")
+      mkdirSync(dirname(config.database.path), { recursive: true });
     ctx.install(KyselyPlugin, {
-      sqliteUrl: config.memory.databasePath,
+      sqliteUrl: config.database.path,
       autoVacuum: {
-        enabled: config.memory.autoVacuumIntervalMinutes > 0,
-        intervalMinutes: Math.max(config.memory.autoVacuumIntervalMinutes, 1),
+        enabled: config.database.autoVacuumIntervalMinutes > 0,
+        intervalMinutes: Math.max(config.database.autoVacuumIntervalMinutes, 1),
       },
     });
+  }
+  if (config.messageStore.enabled) {
+    ctx.install(MessageStorePlugin, {
+      listenRecall: config.messageStore.listenRecall,
+      autoFlush: config.messageStore.autoFlush,
+    });
+    ctx.install(OutgoingMessageStorePlugin);
+  }
+  if (config.memory.enabled) {
     ctx.install(MemorySchemaPlugin);
     ctx.install(MemoryPlugin, {
       config: config.memory,

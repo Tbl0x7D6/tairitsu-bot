@@ -1,5 +1,6 @@
 import type { MockContext } from "@fraqjs/plugin-mock";
 import { inseg } from "@fraqjs/plugin-mock";
+import { MessageStoreService } from "@fraqjs/plugin-message-store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Memory } from "../src/memory/index.js";
 import {
@@ -176,6 +177,43 @@ describe("message trigger gates", () => {
 });
 
 describe("isolated runtime and history", () => {
+  it("keeps the current message and remote prime deterministic while storing concurrently", async () => {
+    const model = createFixedModel();
+    const config = createTestConfig(model, { messageStoreEnabled: true });
+    let previousSeq = 0;
+    const { ctx, obs } = await harness({
+      model,
+      config,
+      beforeStart: (mockCtx) => {
+        previousSeq = mockCtx.mock.inbox.friend(
+          { userId: FRIEND_ID, messageSeq: 40 },
+          [inseg.text("previous remote message")],
+        ).message_seq;
+      },
+    });
+
+    const current = await ctx.mock.receiveFriend(
+      { userId: FRIEND_ID, messageSeq: 41 },
+      [inseg.text("current message")],
+    );
+
+    await vi.waitFor(() => expect(obs.listRuns()).toHaveLength(1));
+    const prompt = obs.listRuns()[0]?.prompt ?? "";
+    expect(prompt).toContain(`seq="${previousSeq}"`);
+    expect(prompt).toContain(
+      `<current>\n    <message seq="${current.message_seq}"`,
+    );
+    await vi.waitFor(async () => {
+      expect(
+        await ctx.resolve(MessageStoreService).getMessage({
+          message_scene: "friend",
+          peer_id: FRIEND_ID,
+          message_seq: current.message_seq,
+        }),
+      ).toEqual({ message: current });
+    });
+  });
+
   it("uses the Fraq mock service, fixed model, and fake sandbox manager only", async () => {
     const { ctx, model } = await harness();
 

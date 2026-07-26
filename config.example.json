@@ -65,10 +65,21 @@
     "forwardThreshold": 600
   },
   "session": { "historyMax": 20, "maxMessages": 50 },
+  "database": {
+    "path": "data/memory.sqlite",
+    "autoVacuumIntervalMinutes": 1440
+  },
+  "messageStore": {
+    "enabled": true,
+    "listenRecall": true,
+    "autoFlush": {
+      "enabled": true,
+      "intervalMinutes": 60,
+      "maxAgeDays": 30
+    }
+  },
   "memory": {
     "enabled": true,
-    "databasePath": "data/memory.sqlite",
-    "autoVacuumIntervalMinutes": 1440,
     "scopeMode": "per_session",
     "maxFactsPerUser": 30,
     "observationModel": "memory",
