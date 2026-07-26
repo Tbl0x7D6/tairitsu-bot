@@ -12,16 +12,8 @@ import type {
   ReflectionEntry,
   ReflectionScope,
 } from "./types.js";
-import type { MemoryDatabase } from "./database.js";
 
 type Database = KyselyService["db"];
-
-export interface MemoryTableCounts {
-  observations: number;
-  conversations: number;
-  personReflections: number;
-  groupReflections: number;
-}
 
 function parseJson<T>(value: string): T {
   return JSON.parse(value) as T;
@@ -81,9 +73,6 @@ export class MemoryStore {
     private readonly db: Database,
     private readonly config: MemoryConfig,
   ) {}
-
-  /** Schema migration is owned by KyselyPlugin; there is no directory scan or runtime index rebuild. */
-  async start(): Promise<void> {}
 
   async writeObservation(observation: MemoryObservation): Promise<void> {
     await this.db
@@ -595,58 +584,5 @@ export class MemoryStore {
       .where("peer_id", "=", peerId)
       .executeTakeFirst();
     return Number(result.numDeletedRows) > 0;
-  }
-
-  async counts(): Promise<MemoryTableCounts> {
-    const count = async (table: keyof MemoryDatabase) => {
-      const row = await this.db
-        .selectFrom(table)
-        .select(({ fn }) => fn.countAll<number>().as("count"))
-        .executeTakeFirstOrThrow();
-      return Number(row.count);
-    };
-    return {
-      observations: await count("memory_interaction_observations"),
-      conversations: await count("memory_conversation_observations"),
-      personReflections: await count("memory_person_reflections"),
-      groupReflections: await count("memory_group_reflections"),
-    };
-  }
-
-  async hasCompletedLegacyImport(sourceDir: string): Promise<boolean> {
-    return Boolean(
-      await this.db
-        .selectFrom("memory_legacy_imports")
-        .select("source_dir")
-        .where("source_dir", "=", sourceDir)
-        .where("errors_json", "=", "[]")
-        .executeTakeFirst(),
-    );
-  }
-
-  async recordLegacyImport(
-    sourceDir: string,
-    backupDir: string,
-    counts: MemoryTableCounts,
-    errors: readonly string[],
-  ): Promise<void> {
-    await this.db
-      .insertInto("memory_legacy_imports")
-      .values({
-        source_dir: sourceDir,
-        backup_dir: backupDir,
-        completed_at: Date.now(),
-        counts_json: JSON.stringify(counts),
-        errors_json: JSON.stringify(errors),
-      })
-      .onConflict((conflict) =>
-        conflict.column("source_dir").doUpdateSet({
-          backup_dir: backupDir,
-          completed_at: Date.now(),
-          counts_json: JSON.stringify(counts),
-          errors_json: JSON.stringify(errors),
-        }),
-      )
-      .execute();
   }
 }

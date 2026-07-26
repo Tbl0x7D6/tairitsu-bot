@@ -3,10 +3,6 @@ import type { MemoryConfig } from "../config.js";
 import type { Obs } from "../obs/index.js";
 import type { ChatMessage } from "../preprocess/chat.js";
 import { MemoryStore } from "./store.js";
-import {
-  importLegacyMemory,
-  type LegacyImportReport,
-} from "./legacy-import.js";
 import { buildObservation } from "./observe.js";
 import { reflectForUser } from "./reflect.js";
 import { buildMemorySection } from "./inject.js";
@@ -56,16 +52,6 @@ export class Memory {
       deps.config.conversation,
       (peerId, batch) => this.observeConversation(peerId, batch),
     );
-  }
-
-  /** Called after schema migration; optionally imports the legacy JSON tree once. */
-  async start(): Promise<LegacyImportReport | undefined> {
-    await this.store.start();
-    if (!this.deps.config.importLegacyJson) return undefined;
-    return importLegacyMemory({
-      sourceDir: this.deps.config.storageDir,
-      store: this.store,
-    });
   }
 
   /** Build the injection section before a run. Returns undefined if no content. */

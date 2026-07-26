@@ -72,7 +72,6 @@ export function createTestConfig(
     memory: {
       enabled: overrides.memoryEnabled ?? false,
       databasePath: ":memory:",
-      importLegacyJson: false,
       autoVacuumIntervalMinutes: 0,
     },
     obs: {

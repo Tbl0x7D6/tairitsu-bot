@@ -15,21 +15,16 @@ export const MemorySchemaPlugin = definePlugin({
   },
 });
 
-class MemoryRuntimeService {
-  constructor(readonly memory: Memory) {}
-}
-
 export interface MemoryPluginOptions {
   config: MemoryConfig;
   obs: Obs;
   onReady(memory: Memory): void;
 }
 
-/** Creates Memory after Kysely/Ai services are applied and starts it after schema migration. */
+/** Creates Memory after Kysely/Ai services are applied. */
 export const MemoryPlugin = definePlugin({
   name: "tairitsu-memory",
   requires: [AiService, KyselyService],
-  provides: [MemoryRuntimeService],
   apply(ctx, options: MemoryPluginOptions) {
     const store = new MemoryStore(
       ctx.resolve(KyselyService).db,
@@ -41,16 +36,6 @@ export const MemoryPlugin = definePlugin({
       store,
       resolveModel: (alias) => ctx.resolve(AiService).model(alias),
     });
-    ctx.provide(MemoryRuntimeService, new MemoryRuntimeService(memory));
     options.onReady(memory);
-  },
-  async start(ctx) {
-    const report = await ctx.resolve(MemoryRuntimeService).memory.start();
-    if (!report || report.skipped) return;
-    ctx.logger.info(
-      `Imported legacy memory JSON: ${JSON.stringify(report.imported)}; backup=${report.backupDir}`,
-    );
-    for (const error of report.errors)
-      ctx.logger.warn(`Legacy memory import issue: ${error}`);
   },
 });

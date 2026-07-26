@@ -1,4 +1,4 @@
-import type { FraqDatabase, SchemaDefinition } from "@fraqjs/plugin-kysely";
+import type { SchemaDefinition } from "@fraqjs/plugin-kysely";
 import type { ColumnType } from "kysely";
 import type { Migration } from "kysely/migration";
 
@@ -46,21 +46,12 @@ export interface GroupReflectionTable {
   version: number;
 }
 
-export interface LegacyImportTable {
-  source_dir: string;
-  backup_dir: string;
-  completed_at: number;
-  counts_json: string;
-  errors_json: string;
-}
-
 declare module "@fraqjs/plugin-kysely" {
   interface FraqDatabase {
     memory_interaction_observations: InteractionObservationTable;
     memory_conversation_observations: ConversationObservationTable;
     memory_person_reflections: PersonReflectionTable;
     memory_group_reflections: GroupReflectionTable;
-    memory_legacy_imports: LegacyImportTable;
   }
 }
 
@@ -178,10 +169,27 @@ const initial: Migration = {
   },
 };
 
+const removeLegacyImportState: Migration = {
+  async up(db) {
+    await db.schema.dropTable("memory_legacy_imports").ifExists().execute();
+  },
+  async down(db) {
+    await db.schema
+      .createTable("memory_legacy_imports")
+      .addColumn("source_dir", "text", (column) => column.primaryKey())
+      .addColumn("backup_dir", "text", (column) => column.notNull())
+      .addColumn("completed_at", "integer", (column) => column.notNull())
+      .addColumn("counts_json", "text", (column) => column.notNull())
+      .addColumn("errors_json", "text", (column) => column.notNull())
+      .execute();
+  },
+};
+
 /** Append new migration keys; never rewrite an applied migration. */
 export const memorySchema: SchemaDefinition = {
   name: "tairitsu_memory",
-  migrations: { "001_initial": initial },
+  migrations: {
+    "001_initial": initial,
+    "002_remove_legacy_import_state": removeLegacyImportState,
+  },
 };
-
-export type MemoryDatabase = FraqDatabase;

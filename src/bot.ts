@@ -9,8 +9,8 @@ import { App } from "./app.js";
 import { MemoryPlugin, MemorySchemaPlugin } from "./memory/plugin.js";
 
 /**
- * Wire a Fraq Context into a complete bot. Plugin apply/start initializes AI + SQLite schema +
- * legacy import before event sources connect; the dashboard starts only after Memory is ready.
+ * Wire a Fraq Context into a complete bot. Plugin startup initializes AI and the SQLite schema
+ * before event sources connect; the dashboard starts only after Memory is ready.
  */
 export async function startBot(
   ctx: Context,

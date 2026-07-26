@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { resolve, sep } from "node:path";
 import type { AiPluginOptions } from "@fraqjs/plugin-ai";
 
 // Session configuration
@@ -86,12 +85,8 @@ export interface SessionConfig {
  */
 export interface MemoryConfig {
   enabled: boolean;
-  /** Legacy JSON directory used only by the one-time importer. Default "data/memory". */
-  storageDir: string;
   /** SQLite database path managed by KyselyPlugin. Default "data/memory.sqlite". */
   databasePath: string;
-  /** Import legacy JSON on startup until a verified import succeeds. */
-  importLegacyJson: boolean;
   /** SQLite VACUUM interval in minutes; 0 disables. Default 1440 (daily). */
   autoVacuumIntervalMinutes: number;
   /** per_session (default) = scene isolation, private chat learnings don't surface in groups; global = cross-scene merge. */
@@ -229,9 +224,7 @@ const DEFAULTS = {
   session: { historyMax: 20, maxMessages: 50 },
   memory: {
     enabled: true,
-    storageDir: "data/memory",
     databasePath: "data/memory.sqlite",
-    importLegacyJson: true,
     autoVacuumIntervalMinutes: 1440,
     scopeMode: "per_session" as const,
     maxFactsPerUser: 20,
@@ -315,16 +308,6 @@ export function resolveConfig(raw: RawConfig): AppConfig {
   )
     throw new Error(
       "config.json: memory.autoVacuumIntervalMinutes must be a non-negative number",
-    );
-  if (
-    memory.importLegacyJson &&
-    memory.databasePath !== ":memory:" &&
-    resolve(memory.databasePath).startsWith(
-      `${resolve(memory.storageDir)}${sep}`,
-    )
-  )
-    throw new Error(
-      "config.json: memory.databasePath must be outside memory.storageDir while legacy import is enabled",
     );
   return {
     baseUrl: raw.baseUrl ?? "http://localhost:3000",
