@@ -11,7 +11,7 @@ import { createGroupAdminTools } from "./qq/group.js";
 import { createSendTools } from "./send.js";
 import { createDownloadFileTool } from "./download.js";
 import { createDescribeImageTool } from "./vision.js";
-import { HandleRegistry } from "../util/handle-registry.js";
+import { MessageResources } from "../preprocess/resources.js";
 import { createRecallMemoryTool } from "./memory.js";
 import type { Memory } from "../memory/index.js";
 
@@ -32,9 +32,8 @@ export function createSandboxTools(scope: RunScope): ToolSet {
 export interface BuildToolsOptions {
   qq: QQContext;
   scope: RunScope;
-  /** Per-run handle registry: register media/file/forward handles during fixed context rendering / tool message fetch,
-   *  download_file / get_forwarded_messages resolve via the same instance. */
-  handles?: HandleRegistry;
+  /** Per-run official resource maps shared by fixed context and message tools. */
+  resources?: MessageResources;
   /** Memory system; when provided, recall_memory tool is mounted. */
   memory?: Memory;
   /** Vision model instance; when provided, describe_image tool (image understanding) is mounted. Not mounted if absent. */
@@ -52,22 +51,22 @@ export interface BuildToolsOptions {
 export function buildTools({
   qq,
   scope,
-  handles,
+  resources,
   memory,
   visionModel,
 }: BuildToolsOptions): ToolSet {
-  // Per-run unified handle registry: register short handles during fixed context rendering, tools resolve to recover
-  // raw protocol IDs. Must be the same instance shared between mergeMessages and all tools — otherwise handles won't match.
-  const registry = handles ?? new HandleRegistry();
+  const messageResources = resources ?? new MessageResources();
   return {
     ...createSandboxTools(scope),
     ...createSwitchContainerTool(scope),
     ...createSystemTools(qq),
-    ...createMessageTools(qq, registry),
+    ...createMessageTools(qq, messageResources),
     ...createSendTools(qq, scope),
-    ...createDownloadFileTool(qq, scope, registry),
+    ...createDownloadFileTool(qq, scope, messageResources),
     ...(qq.botIsAdmin ? createGroupAdminTools(qq) : {}),
     ...(memory ? createRecallMemoryTool(memory, qq) : {}),
-    ...(visionModel ? createDescribeImageTool(qq, registry, visionModel) : {}),
+    ...(visionModel
+      ? createDescribeImageTool(messageResources, visionModel)
+      : {}),
   };
 }

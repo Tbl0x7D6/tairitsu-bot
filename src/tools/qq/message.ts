@@ -1,47 +1,80 @@
+import type { milky } from "@fraqjs/fraq";
+import { xmlifyThread } from "@fraqjs/plugin-ai";
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
-import type { milky } from "@fraqjs/fraq";
+import type { MessageResources } from "../../preprocess/resources.js";
+import type { StoredMessage } from "../../preprocess/chat.js";
 import type { QQContext } from "../types.js";
-import {
-  extractBody,
-  renderForwarded,
-  renderMessageCard,
-  type RenderedMessage,
-} from "../../util/segments.js";
-import type { HandleRegistry } from "../../util/handle-registry.js";
 
-function fmt(
-  messages: readonly milky.IncomingMessage[],
-  opts: { highlight?: number; selfId?: number; registry?: HandleRegistry },
-): string {
-  const cards: string[] = [];
-  for (const m of messages) {
-    const name =
-      m.message_scene === "group"
-        ? m.group_member.card || m.group_member.nickname || String(m.sender_id)
-        : String(m.sender_id);
-    // Shares renderMessageCard + same registry with mergeMessages — single card format definition,
-    // and file/forward handles are consistent between "fixed context" and "tool fetch" (same dedup key).
-    const rm: RenderedMessage = {
-      time: new Date(m.time * 1000).toTimeString().slice(0, 8),
-      senderId: m.sender_id,
-      senderName: name,
-      isSelf: opts.selfId != null && m.sender_id === opts.selfId,
-      seq: m.message_seq,
-      body: extractBody(m.segments, opts.selfId),
-      highlight: opts.highlight != null && m.message_seq === opts.highlight,
-    };
-    cards.push(renderMessageCard(rm, opts.registry));
-  }
-  return cards.join("\n");
+function addFocus(xml: string, messageSeq: number): string {
+  return xml.replace(/<message\b([^>]*)>/g, (whole, attributes: string) =>
+    new RegExp(`\\bseq="${messageSeq}"`).test(attributes)
+      ? `<message${attributes} focus="true">`
+      : whole,
+  );
 }
 
-/** History message query + recall. */
+async function renderMessages(
+  qq: QQContext,
+  messages: readonly milky.IncomingMessage[],
+  resources: MessageResources,
+  highlight?: number,
+): Promise<string> {
+  const stored = messages.filter(
+    (message): message is StoredMessage => message.message_scene !== "temp",
+  );
+  if (stored.length === 0) return "<thread/>";
+  const rendered = await xmlifyThread(
+    qq.ctx,
+    stored,
+    resources.xmlifyOptions(),
+  );
+  resources.merge(rendered);
+  return highlight == null
+    ? rendered.xmlContent
+    : addFocus(rendered.xmlContent, highlight);
+}
+
+function asIncomingMessage(
+  message: milky.IncomingForwardedMessage,
+  peerId: number,
+): milky.IncomingFriendMessage {
+  // Forward nodes have no sender QQ. A synthetic friend message lets the official XML renderer
+  // render every segment while retaining sender_name as the readable nickname.
+  return {
+    message_scene: "friend",
+    peer_id: peerId,
+    message_seq: message.message_seq,
+    sender_id: 0,
+    time: message.time,
+    segments: message.segments,
+    friend: {
+      user_id: 0,
+      nickname: message.sender_name,
+      remark: "",
+    } as milky.FriendEntity,
+  };
+}
+
+function wrapForwarded(threadXml: string): string {
+  const lines = threadXml.split("\n");
+  const messages =
+    lines.length > 2
+      ? lines
+          .slice(1, -1)
+          .map((line) => (line.startsWith("  ") ? line.slice(2) : line))
+      : [];
+  return [
+    "<forwarded>",
+    ...messages.map((line) => `  ${line}`),
+    "</forwarded>",
+  ].join("\n");
+}
+
+/** History, forwarded-message expansion, and recall tools. */
 export function createMessageTools(
   qq: QQContext,
-  /** Per-run handle registry, shared with download_file and fixed context:
-   *  register handles during fmt rendering, get_forwarded_messages resolves via it. */
-  registry: HandleRegistry,
+  resources: MessageResources,
 ): ToolSet {
   const sceneArg = { message_scene: qq.scene, peer_id: qq.peerId } as const;
 
@@ -56,38 +89,36 @@ export function createMessageTools(
           ...sceneArg,
           limit: Math.min(count ?? 10, 30),
         });
-        return { text: fmt(r.messages, { selfId: qq.selfId, registry }) };
+        return { text: await renderMessages(qq, r.messages, resources) };
       },
     }),
 
     get_forwarded_messages: tool({
       description:
-        '展开一条合并转发消息的内容。forwardId 从消息里的 <forward id=""/> 卡片原样照抄（如 f3）。' +
-        "返回转发里的每条消息（<forwarded> 卡片）。注意：转发内的发送者只有 name 没有 QQ 号。",
+        '展开一条合并转发消息。forwardId 从 <forward id="forwardN"> 原样照抄；嵌套转发会返回新的 forwardN。',
       inputSchema: z.object({
         forwardId: z
           .string()
-          .describe("<forward> 卡片里的 id（原样照抄，如 f3）"),
+          .describe("<forward> 的官方资源 ID，例如 forward1"),
       }),
       execute: async ({ forwardId }) => {
-        // Handle → raw forward_id; clear error for non-forward or unknown handles
-        const entry = registry.resolve(forwardId);
-        if (!entry) {
+        const forward = resources.forward(forwardId);
+        if (!forward) {
           return {
-            text: `未知转发句柄：${forwardId}（从 <forward id=.../> 原样照抄）`,
-          };
-        }
-        if (entry.kind !== "forward") {
-          return {
-            text: `${forwardId} 不是转发句柄（是 ${entry.kind}），不能用于展开转发`,
+            text: `未知转发资源：${forwardId}（从 <forward id=...> 原样照抄）`,
           };
         }
         const r = await qq.client.get_forwarded_messages({
-          forward_id: entry.rawId,
+          forward_id: forward.forward_id,
         });
-        // Pass registry through: nested media/file/forward IDs in forwarded messages
-        // need short handles for downstream tools to resolve
-        return { text: renderForwarded(r.messages, registry, qq.selfId) };
+        if (r.messages.length === 0) return { text: "<forwarded/>" };
+        const rendered = await xmlifyThread(
+          qq.ctx,
+          r.messages.map((message) => asIncomingMessage(message, qq.peerId)),
+          resources.xmlifyOptions(),
+        );
+        resources.merge(rendered);
+        return { text: wrapForwarded(rendered.xmlContent) };
       },
     }),
 
@@ -103,18 +134,14 @@ export function createMessageTools(
           .describe("窗口大小，默认 14，最多 30"),
       }),
       execute: async ({ messageSeq, window }) => {
-        const w = Math.min(window ?? 14, 30);
+        const size = Math.min(window ?? 14, 30);
         const r = await qq.client.get_history_messages({
           ...sceneArg,
-          start_message_seq: messageSeq + Math.floor(w / 2),
-          limit: w,
+          start_message_seq: messageSeq + Math.floor(size / 2),
+          limit: size,
         });
         return {
-          text: fmt(r.messages, {
-            highlight: messageSeq,
-            selfId: qq.selfId,
-            registry,
-          }),
+          text: await renderMessages(qq, r.messages, resources, messageSeq),
         };
       },
     }),

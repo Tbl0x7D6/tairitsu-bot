@@ -22,16 +22,20 @@ import {
 import { buildSystemPrompt } from "./prompt/persona.js";
 import { Memory } from "./memory/index.js";
 import { buildTonePrompt } from "./prompt/tone.js";
-import { mergeMessages, type ChatMessage } from "./preprocess/chat.js";
+import {
+  createChatMessage,
+  mergeMessages,
+  type ChatMessage,
+  type StoredMessage,
+} from "./preprocess/chat.js";
+import { MessageResources } from "./preprocess/resources.js";
 import { HistoryCache } from "./session/history-cache.js";
 import {
   extractContent,
-  extractBody,
   isMentioned,
   hasText,
   isReplyToBot,
 } from "./util/segments.js";
-import { HandleRegistry } from "./util/handle-registry.js";
 
 type Msg = milky.IncomingMessage;
 
@@ -98,14 +102,7 @@ export class App {
     }
     const historySnapshot = this.history.get(peerId);
 
-    const triggerMsg: ChatMessage = {
-      senderId,
-      senderName,
-      content: extractContent(message.segments),
-      body: extractBody(message.segments, this.selfId),
-      time: new Date(message.time * 1000),
-      seq: message.message_seq,
-    };
+    const triggerMsg = createChatMessage(message);
     this.history.push(peerId, triggerMsg);
 
     // Passive group-chat observation: accumulate every group message for memory.
@@ -201,17 +198,15 @@ export class App {
   }): Promise<void> {
     const runId = randomUUID().slice(0, 8);
     const started = Date.now();
-    // Per-run handle registry: shared singleton between fixed context rendering and all tools.
-    // mergeMessages registers short handles during render; download_file / get_forwarded_messages
-    // resolve via the same instance to recover raw protocol IDs (forward_id / file_id / resource_id).
-    const handles = new HandleRegistry();
-    const prompt = mergeMessages(
+    // One official resource namespace is shared by fixed context and all tools in this run.
+    const resources = new MessageResources();
+    const prompt = await mergeMessages(
+      this.ctx,
       o.historySnapshot,
       o.triggerMsg,
-      this.selfId,
       o.scene,
       o.peerId,
-      handles,
+      resources,
     );
     this.obs.emit({
       type: "run.start",
@@ -235,6 +230,7 @@ export class App {
           ? await this.resolveGroupAuthority(o.groupId)
           : { botIsAdmin: false, masters: new Set<number>() };
       const qq: QQContext = {
+        ctx: this.ctx,
         client: this.ctx.client,
         scene: o.scene,
         selfId: this.selfId,
@@ -246,7 +242,7 @@ export class App {
       const tools = buildTools({
         qq,
         scope,
-        handles,
+        resources,
         memory: this.memory,
         visionModel: this.ai.hasModel("vision")
           ? this.ai.model("vision")
@@ -645,21 +641,11 @@ export class App {
       });
       const msgs: ChatMessage[] = r.messages
         .filter(
-          (m) => m.message_seq !== currentSeq && m.message_scene !== "temp",
+          (message): message is StoredMessage =>
+            message.message_seq !== currentSeq &&
+            message.message_scene !== "temp",
         )
-        .map((m) => ({
-          senderId: m.sender_id,
-          senderName:
-            m.message_scene === "group"
-              ? m.group_member.card ||
-                m.group_member.nickname ||
-                String(m.sender_id)
-              : String(m.sender_id),
-          content: extractContent(m.segments),
-          body: extractBody(m.segments, this.selfId),
-          time: new Date(m.time * 1000),
-          seq: m.message_seq,
-        }));
+        .map(createChatMessage);
       msgs.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
       this.history.prime(peerId, msgs);
     } catch {

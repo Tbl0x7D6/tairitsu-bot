@@ -1,17 +1,16 @@
 import { createMockContext, inseg } from "@fraqjs/plugin-mock";
-import type { Context, milky } from "@fraqjs/fraq";
+import type { Context } from "@fraqjs/fraq";
 import type { Tool, ToolSet } from "ai";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
-import { mergeMessages, type ChatMessage } from "../src/preprocess/chat.js";
+import { createChatMessage, mergeMessages } from "../src/preprocess/chat.js";
+import { MessageResources } from "../src/preprocess/resources.js";
 import { RunScope, type ContainerManager } from "../src/sandbox/manager.js";
 import { buildTools } from "../src/tools/index.js";
 import { resolveDownloadUrl } from "../src/tools/download.js";
 import { createMessageTools } from "../src/tools/qq/message.js";
 import { createSystemTools } from "../src/tools/qq/system.js";
 import type { QQContext } from "../src/tools/types.js";
-import { extractBody, extractContent } from "../src/util/segments.js";
-import { HandleRegistry } from "../src/util/handle-registry.js";
 import { FRIEND_ID, GROUP_ID, MEMBER_ID, SELF_ID } from "./fixtures.js";
 
 type ExecutableTool = Tool & {
@@ -28,11 +27,12 @@ function execute(tools: ToolSet, name: string, input: unknown = {}) {
 }
 
 function qqContext(
-  client: Context["client"],
+  ctx: Context,
   overrides: Partial<QQContext> = {},
 ): QQContext {
   return {
-    client,
+    ctx,
+    client: ctx.client,
     scene: "group",
     selfId: SELF_ID,
     peerId: GROUP_ID,
@@ -74,7 +74,7 @@ describe("QQ tool permissions", () => {
   it("does not mount dangerous group tools for a non-admin bot", () => {
     const ctx = createMockContext({ selfId: SELF_ID });
     const { scope } = fakeScope();
-    const tools = buildTools({ qq: qqContext(ctx.client), scope });
+    const tools = buildTools({ qq: qqContext(ctx), scope });
 
     for (const name of dangerousTools) expect(tools).not.toHaveProperty(name);
   });
@@ -83,7 +83,7 @@ describe("QQ tool permissions", () => {
     const ctx = createMockContext({ selfId: SELF_ID });
     const { scope, create, attach } = fakeScope();
     const tools = buildTools({
-      qq: qqContext(ctx.client, { botIsAdmin: true }),
+      qq: qqContext(ctx, { botIsAdmin: true }),
       scope,
     });
     let setNameInput: unknown;
@@ -116,9 +116,9 @@ describe("QQ tool permissions", () => {
 describe("Milky API parameter mapping", () => {
   it("maps group_id, peer_id, user_id, and message_seq explicitly", async () => {
     const ctx = createMockContext({ selfId: SELF_ID });
-    const qq = qqContext(ctx.client);
-    const registry = new HandleRegistry();
-    const messageTools = createMessageTools(qq, registry);
+    const qq = qqContext(ctx);
+    const resources = new MessageResources();
+    const messageTools = createMessageTools(qq, resources);
     const systemTools = createSystemTools(qq);
     const seen: Record<string, unknown> = {};
     ctx.hookApi("get_history_messages", (input) => {
@@ -172,17 +172,17 @@ describe("Milky API parameter mapping", () => {
       return {};
     });
     const groupTools = createMessageTools(
-      qqContext(ctx.client),
-      new HandleRegistry(),
+      qqContext(ctx),
+      new MessageResources(),
     );
     const friendTools = createMessageTools(
-      qqContext(ctx.client, {
+      qqContext(ctx, {
         scene: "friend",
         peerId: FRIEND_ID,
         senderId: FRIEND_ID,
         groupId: undefined,
       }),
-      new HandleRegistry(),
+      new MessageResources(),
     );
 
     expect(groupTools).toHaveProperty("recall_group_message");
@@ -196,60 +196,96 @@ describe("Milky API parameter mapping", () => {
     expect(groupRecall).toEqual({ group_id: GROUP_ID, message_seq: 11 });
     expect(privateRecall).toEqual({ user_id: FRIEND_ID, message_seq: 12 });
   });
+
+  it("preserves focus semantics in official history XML", async () => {
+    const ctx = createMockContext({ selfId: SELF_ID });
+    const focused = ctx.mock.inbox.group(
+      { groupId: GROUP_ID, userId: MEMBER_ID, messageSeq: 81 },
+      [inseg.text("focused message")],
+    );
+    ctx.hookApi("get_history_messages", () => ({ messages: [focused] }));
+    const tools = createMessageTools(qqContext(ctx), new MessageResources());
+
+    const result = await execute(tools, "get_message_context", {
+      messageSeq: 81,
+      window: 10,
+    });
+
+    expect(result).toEqual({
+      text: expect.stringMatching(/<message\b[^>]*seq="81"[^>]*focus="true"/),
+    });
+  });
 });
 
-describe("resource handles", () => {
-  function chatMessage(message: milky.IncomingMessage): ChatMessage {
-    return {
-      senderId: message.sender_id,
-      senderName: String(message.sender_id),
-      content: extractContent(message.segments),
-      body: extractBody(message.segments, SELF_ID),
-      time: new Date(message.time * 1000),
-      seq: message.message_seq,
-    };
-  }
-
-  it("resolves a rendered forward handle back to the raw forward_id", async () => {
+describe("official message resources", () => {
+  it("resolves forward IDs and keeps nested forwards in the same namespace", async () => {
     const ctx = createMockContext({ selfId: SELF_ID });
-    const registry = new HandleRegistry();
+    const resources = new MessageResources();
     const incoming = ctx.mock.inbox.friend({ userId: FRIEND_ID }, [
       inseg.forward({ forwardId: "raw-forward-id-that-model-never-sees" }),
     ]);
-    const prompt = mergeMessages(
+    const prompt = await mergeMessages(
+      ctx,
       [],
-      chatMessage(incoming),
-      SELF_ID,
+      createChatMessage(incoming),
       "friend",
       FRIEND_ID,
-      registry,
+      resources,
     );
     let forwardedInput: unknown;
     ctx.hookApi("get_forwarded_messages", (input) => {
       forwardedInput = input;
-      return { messages: [] };
+      return {
+        messages: [
+          {
+            message_seq: 2,
+            sender_name: "forward sender",
+            avatar_url: "",
+            time: 1_700_000_100,
+            segments: [
+              {
+                type: "forward",
+                data: {
+                  forward_id: "nested-raw-forward-id",
+                  title: "nested",
+                  preview: [],
+                  summary: "",
+                },
+              },
+            ],
+          },
+        ],
+      };
     });
     const tools = createMessageTools(
-      qqContext(ctx.client, {
+      qqContext(ctx, {
         scene: "friend",
         peerId: FRIEND_ID,
         senderId: FRIEND_ID,
         groupId: undefined,
       }),
-      registry,
+      resources,
     );
 
-    expect(prompt).toContain('forward id="f1"');
-    await execute(tools, "get_forwarded_messages", { forwardId: "f1" });
+    expect(prompt).toMatch(/<forward\b[^>]*\bid="forward1"/);
+    const expanded = await execute(tools, "get_forwarded_messages", {
+      forwardId: "forward1",
+    });
 
     expect(forwardedInput).toEqual({
       forward_id: "raw-forward-id-that-model-never-sees",
     });
+    expect(expanded).toEqual({
+      text: expect.stringContaining('id="forward2"'),
+    });
+    expect(resources.forward("forward2")?.forward_id).toBe(
+      "nested-raw-forward-id",
+    );
   });
 
   it("preserves private-file file_hash from rendering through URL resolution", async () => {
     const ctx = createMockContext({ selfId: SELF_ID });
-    const registry = new HandleRegistry();
+    const resources = new MessageResources();
     const incoming = ctx.mock.inbox.friend({ userId: FRIEND_ID }, [
       inseg.file({
         fileId: "raw-private-file-id",
@@ -257,35 +293,34 @@ describe("resource handles", () => {
         fileHash: "required-private-file-hash",
       }),
     ]);
-    const prompt = mergeMessages(
+    const prompt = await mergeMessages(
+      ctx,
       [],
-      chatMessage(incoming),
-      SELF_ID,
+      createChatMessage(incoming),
       "friend",
       FRIEND_ID,
-      registry,
+      resources,
     );
     let downloadInput: unknown;
     ctx.hookApi("get_private_file_download_url", (input) => {
       downloadInput = input;
       return { download_url: "https://example.invalid/private.txt" };
     });
-    const entry = registry.resolve("d1");
+    const file = resources.file("file1");
 
-    expect(prompt).toMatch(/<file\b[^>]*\bid="d1"/);
-    expect(entry).toMatchObject({
-      kind: "file",
-      rawId: "raw-private-file-id",
-      meta: { fileHash: "required-private-file-hash" },
+    expect(prompt).toMatch(/<file\b[^>]*\bid="file1"/);
+    expect(file).toMatchObject({
+      file_id: "raw-private-file-id",
+      file_hash: "required-private-file-hash",
     });
     await resolveDownloadUrl(
-      qqContext(ctx.client, {
+      qqContext(ctx, {
         scene: "friend",
         peerId: FRIEND_ID,
         senderId: FRIEND_ID,
         groupId: undefined,
       }),
-      entry!.meta!,
+      file!,
     );
 
     expect(downloadInput).toEqual({

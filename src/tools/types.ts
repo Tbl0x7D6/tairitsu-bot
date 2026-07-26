@@ -1,4 +1,4 @@
-import type { MilkyClient } from "@fraqjs/fraq";
+import type { Context, MilkyClient } from "@fraqjs/fraq";
 
 export type Scene = "group" | "friend";
 
@@ -7,6 +7,8 @@ export type Scene = "group" | "friend";
  *  analogous to the old boundParams).
  */
 export interface QQContext {
+  /** Full Fraq context is needed by official plugin-ai XML rendering. */
+  ctx: Context;
   client: MilkyClient;
   scene: Scene;
   selfId: number;

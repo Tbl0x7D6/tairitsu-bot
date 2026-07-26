@@ -1,56 +1,110 @@
-import {
-  type MessagePart,
-  renderConversation,
-  type RenderedMessage,
-} from "../util/segments.js";
-import type { HandleRegistry } from "../util/handle-registry.js";
+import type { Context, milky } from "@fraqjs/fraq";
+import { xmlify, xmlifyThread } from "@fraqjs/plugin-ai";
+import { extractContent } from "../util/segments.js";
+import { MessageResources } from "./resources.js";
 
+export type StoredMessage = Exclude<
+  milky.IncomingMessage,
+  { message_scene: "temp" }
+>;
+
+/** Cached message metadata used by memory plus the original Milky message used by official XML rendering. */
 export interface ChatMessage {
+  raw: StoredMessage;
   senderId: number;
   senderName: string;
-  /** Plain text content (for memory summary / run.input display, line-based, no XML). */
   content: string;
-  /** Structured body parts (for main model context rendering as XML cards). File metadata includes private-chat hash. */
-  body: MessagePart[];
   time: Date;
-  seq?: number;
-  /** Short ID (12 hex chars) of the container at the end of processing this message. */
+  seq: number;
+  /** Short ID of the sandbox used while processing this message. */
   containerId?: string;
 }
 
-/** ChatMessage → RenderedMessage (adding self detection). */
-function toRendered(m: ChatMessage, selfId: number): RenderedMessage {
+export function createChatMessage(message: StoredMessage): ChatMessage {
+  const senderName =
+    message.message_scene === "group"
+      ? message.group_member.card ||
+        message.group_member.nickname ||
+        String(message.sender_id)
+      : String(message.sender_id);
   return {
-    time: m.time.toTimeString().slice(0, 8),
-    senderId: m.senderId,
-    senderName: m.senderName,
-    isSelf: m.senderId === selfId,
-    seq: m.seq,
-    containerId: m.containerId,
-    body: m.body,
+    raw: message,
+    senderId: message.sender_id,
+    senderName,
+    content: extractContent(message.segments),
+    time: new Date(message.time * 1000),
+    seq: message.message_seq,
   };
 }
 
+function indent(block: string, pad: string): string {
+  return block
+    .split("\n")
+    .map((line) => `${pad}${line}`)
+    .join("\n");
+}
+
+function threadMessages(xml: string): string {
+  const lines = xml.split("\n");
+  return lines.length > 2
+    ? lines
+        .slice(1, -1)
+        .map((line) => (line.startsWith("  ") ? line.slice(2) : line))
+        .join("\n")
+    : "";
+}
+
+/** Add project-only sandbox identity without reimplementing Milky segment rendering. */
+function addContainerAttributes(
+  xml: string,
+  messages: readonly ChatMessage[],
+): string {
+  let index = 0;
+  return xml.replace(/<message\b([^>]*)>/g, (whole, attributes: string) => {
+    const containerId = messages[index++]?.containerId;
+    return containerId
+      ? `<message${attributes} container="${containerId}">`
+      : whole;
+  });
+}
+
 /**
- * Render the "recent multi-user history + current trigger message" as <conversation> XML.
- * <history> is recent messages, <current> is the message to reply to; boundaries are carried
- * by tags, and current also has time. peer-id is identical to memory <group id> (identity bridge).
- * registry uniformly swaps long media/file/forward IDs for short handles, shared across the
- * same run-level instance with tools.
+ * Render the recent history and the trigger with explicit project boundaries.
+ * Milky message bodies and resource IDs come exclusively from the official plugin-ai XML helpers.
  */
-export function mergeMessages(
+export async function mergeMessages(
+  ctx: Context,
   history: ChatMessage[],
   trigger: ChatMessage,
-  selfId: number,
   scene: "group" | "friend",
   peerId: number,
-  registry?: HandleRegistry,
-): string {
-  return renderConversation({
-    scene,
-    peerId,
-    history: history.map((m) => toRendered(m, selfId)),
-    current: toRendered(trigger, selfId),
-    registry,
-  });
+  resources: MessageResources,
+): Promise<string> {
+  let historyXml = "";
+  if (history.length > 0) {
+    const rendered = await xmlifyThread(
+      ctx,
+      history.map((message) => message.raw),
+      resources.xmlifyOptions(),
+    );
+    resources.merge(rendered);
+    historyXml = threadMessages(
+      addContainerAttributes(rendered.xmlContent, history),
+    );
+  }
+
+  const current = await xmlify(ctx, trigger.raw, resources.xmlifyOptions());
+  resources.merge(current);
+
+  const lines = [`<conversation peer-type="${scene}" peer-id="${peerId}">`];
+  if (historyXml) {
+    lines.push("  <history>", indent(historyXml, "    "), "  </history>");
+  }
+  lines.push(
+    "  <current>",
+    indent(current.xmlContent, "    "),
+    "  </current>",
+    "</conversation>",
+  );
+  return lines.join("\n");
 }
