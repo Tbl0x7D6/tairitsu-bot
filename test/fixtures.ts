@@ -69,7 +69,12 @@ export function createTestConfig(
     },
     thinking: { agent: { enabled: false } },
     tone: { enabled: false },
-    memory: { enabled: overrides.memoryEnabled ?? false },
+    memory: {
+      enabled: overrides.memoryEnabled ?? false,
+      databasePath: ":memory:",
+      importLegacyJson: false,
+      autoVacuumIntervalMinutes: 0,
+    },
     obs: {
       enabled: false,
       port: 0,
@@ -91,6 +96,7 @@ export async function createBotHarness(
   model: MockLanguageModelV4;
   config: AppConfig;
   obs: Obs;
+  app: Awaited<ReturnType<typeof startBot>>;
 }> {
   const model = options.model ?? createFixedModel();
   const config = options.config ?? createTestConfig(model);
@@ -101,6 +107,6 @@ export async function createBotHarness(
   }));
   options.beforeStart?.(ctx);
   const obs = new Obs();
-  await startBot(ctx, config, obs);
-  return { ctx, model, config, obs };
+  const app = await startBot(ctx, config, obs);
+  return { ctx, model, config, obs, app };
 }

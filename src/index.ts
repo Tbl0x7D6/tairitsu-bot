@@ -12,13 +12,13 @@ const { image: sandboxImage, ...sandboxHardening } = config.sandbox;
 containerRegistry.configure(sandboxImage, sandboxHardening);
 const obs = bootObs(config);
 
-// Graceful shutdown: clean up all containers (with workspace dirs).
+// Graceful shutdown: stop Fraq services (including SQLite) and clean up containers.
 let cleaning = false;
 const cleanup = async () => {
   if (cleaning) return;
   cleaning = true;
-  console.log("\n[tairitsu] shutting down containers...");
-  await containerRegistry.shutdownAll();
+  console.log("\n[tairitsu] shutting down services and containers...");
+  await Promise.all([ctx.stop(), containerRegistry.shutdownAll()]);
   process.exit(0);
 };
 process.on("SIGINT", cleanup);

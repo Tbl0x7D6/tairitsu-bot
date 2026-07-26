@@ -48,11 +48,11 @@ export async function reflectForUser(o: {
   model: LanguageModel;
   config: MemoryConfig;
 }): Promise<MemoryReflection | undefined> {
-  const entries = o.store.allInScope(o.senderId, o.peerId);
+  const entries = await o.store.allInScope(o.senderId, o.peerId);
   if (entries.length === 0) return undefined;
   // Take latest N entries for recomputation (old facts already summarize older ones, no need to replay all).
   const recent = entries.slice(-MAX_REFLECT_INPUT);
-  const old = o.store.readReflection(o.senderId, o.peerId);
+  const old = await o.store.readReflection(o.senderId, o.peerId);
 
   const oldFactsText =
     old && old.facts.length > 0
@@ -103,14 +103,12 @@ export async function reflectForUser(o: {
     basedOn,
     version: (old?.version ?? 0) + 1,
   };
-  o.store.writeReflection(ref, o.peerId);
-
-  // Mark all in this scope as reflected (recomputation overwrite; old facts merged into new).
   const keys: ObsKey[] = entries.map((e) => ({
     peerId: e.peerId,
     seq: e.seq,
   }));
-  o.store.markReflected(keys);
+  // Reflection replacement and consumed flags are one atomic commit.
+  await o.store.writeReflectionAndMark(ref, o.peerId, keys);
 
   return ref;
 }

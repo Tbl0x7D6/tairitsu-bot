@@ -21,7 +21,7 @@ export function createRecallMemoryTool(memory: Memory, qq: QQContext): ToolSet {
         seq: z.number().int().describe('历史消息 <message seq="N"> 的 seq 号'),
       }),
       execute: async ({ seq }) => {
-        const r = memory.recall(qq.peerId, seq);
+        const r = await memory.recall(qq.peerId, seq);
         if (!r.ok || !r.observation || !r.transcript) {
           return { text: r.error ?? "没有这条记忆记录" };
         }

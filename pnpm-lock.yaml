@@ -20,12 +20,18 @@ importers:
       '@fraqjs/plugin-ai':
         specifier: ^0.6.1
         version: 0.6.1(@fraqjs/fraq@0.14.0)
+      '@fraqjs/plugin-kysely':
+        specifier: 0.3.0
+        version: 0.3.0(@fraqjs/fraq@0.14.0)
       ai:
         specifier: ^7.0.37
         version: 7.0.37(zod@4.4.3)
       dockerode:
         specifier: ^5.0.1
         version: 5.0.1
+      kysely:
+        specifier: ^0.29.4
+        version: 0.29.4
       tar-stream:
         specifier: ^3.2.0
         version: 3.2.0
@@ -311,6 +317,12 @@ packages:
   '@fraqjs/plugin-ai@0.6.1':
     resolution: {integrity: sha512-Vgyr3qwJscvVsPGy77mqdGuyNg8Y/YNSMmI26wHCThZ1yEti3ZEdGXk5HLNDEsRY9kvu0W28+AeRL545cHeepQ==}
     engines: {node: '>=22'}
+    peerDependencies:
+      '@fraqjs/fraq': ^0.14.0
+
+  '@fraqjs/plugin-kysely@0.3.0':
+    resolution: {integrity: sha512-m7QUbLAfxYF9GQROEUaRb3/hm7DRTgOWXv1du7XRE3UyqUcilGSVszbIQFVF4hU2zwjFmZsLv/2T3Me7xSMI8A==}
+    engines: {node: '>=22.13'}
     peerDependencies:
       '@fraqjs/fraq': ^0.14.0
 
@@ -805,6 +817,10 @@ packages:
 
   json-schema@0.4.0:
     resolution: {integrity: sha512-es94M3nTIfsEPisRafak+HDLfHXnKBhV3vU5eqPcS3flIWqcxJWgXHXiey3YrpaNsanY5ei1VoYEbOzijuq9BA==}
+
+  kysely@0.29.4:
+    resolution: {integrity: sha512-y5mVgQNkMbs1eK9Xyc0pmNdabN2wHhRYY/5r4W5HrUT1rYCEPeVNSj1RUJeSDKT3U0p+mXCvLgkrFuIafYI6BA==}
+    engines: {node: '>=22.0.0'}
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -1442,6 +1458,11 @@ snapshots:
       xml-formatter: 3.7.0
       zod: 4.4.3
 
+  '@fraqjs/plugin-kysely@0.3.0(@fraqjs/fraq@0.14.0)':
+    dependencies:
+      '@fraqjs/fraq': 0.14.0
+      kysely: 0.29.4
+
   '@fraqjs/plugin-mock@0.1.0(@fraqjs/fraq@0.14.0)':
     dependencies:
       '@fraqjs/fraq': 0.14.0
@@ -1890,6 +1911,8 @@ snapshots:
       get-east-asian-width: 1.6.0
 
   json-schema@0.4.0: {}
+
+  kysely@0.29.4: {}
 
   lightningcss-android-arm64@1.33.0:
     optional: true

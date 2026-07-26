@@ -13,32 +13,38 @@ import { renderMemory } from "../util/segments.js";
  *
  * Returns undefined when there's no content (caller omits the entire section).
  */
-export function buildMemorySection(o: {
+export async function buildMemorySection(o: {
   senderId: number;
   peerId: number;
   senderName: string;
   scene: MemoryScene;
   store: MemoryStore;
   config: MemoryConfig;
-}): MemorySectionData | undefined {
+}): Promise<MemorySectionData | undefined> {
   // Sender level (person)
-  const reflection = o.store.readReflection(o.senderId, o.peerId);
-  const observations = o.store
-    .unreflected(o.senderId, o.peerId, o.config.injectMaxObservations)
-    .map((e) => ({ ts: e.ts, summary: e.summary }));
+  const [reflection, observationEntries] = await Promise.all([
+    o.store.readReflection(o.senderId, o.peerId),
+    o.store.unreflected(o.senderId, o.peerId, o.config.injectMaxObservations),
+  ]);
+  const observations = observationEntries.map((e) => ({
+    ts: e.ts,
+    summary: e.summary,
+  }));
 
   // Peer level (group portrait, group scene only)
   let groupFacts: MemoryFact[] | undefined;
   let groupObservations: { ts: number; summary: string }[] | undefined;
   if (o.scene === "group") {
-    const groupReflection = o.store.readGroupReflection(o.peerId);
+    const [groupReflection, convs] = await Promise.all([
+      o.store.readGroupReflection(o.peerId),
+      o.store.unreflectedConversations(
+        o.peerId,
+        o.config.conversation.injectMax,
+      ),
+    ]);
     if (groupReflection && groupReflection.facts.length > 0) {
       groupFacts = groupReflection.facts;
     }
-    const convs = o.store.unreflectedConversations(
-      o.peerId,
-      o.config.conversation.injectMax,
-    );
     if (convs.length > 0) {
       groupObservations = convs.map((e) => ({ ts: e.ts, summary: e.summary }));
     }

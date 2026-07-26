@@ -55,6 +55,11 @@ export class App {
     return this.memory;
   }
 
+  /** Called by the memory runtime plugin during Context startup, before event sources connect. */
+  setMemory(memory: Memory): void {
+    this.memory = memory;
+  }
+
   constructor(
     private readonly ctx: Context,
     private readonly config: AppConfig,
@@ -72,15 +77,6 @@ export class App {
   async setup(): Promise<void> {
     const info = await this.ctx.client.get_login_info();
     this.selfId = info.uin;
-    // AiService is provided during ctx.start(); safe to use here.
-    if (this.config.memory.enabled) {
-      this.memory = new Memory({
-        config: this.config.memory,
-        obs: this.obs,
-        resolveModel: (alias) => this.ai.model(alias),
-      });
-      this.memory.start();
-    }
   }
 
   /** Registered on ctx.on("message_receive"). */
@@ -248,7 +244,7 @@ export class App {
           ? this.ai.model("vision")
           : undefined,
       });
-      const memoryData = this.memory?.buildSection(
+      const memoryData = await this.memory?.buildSection(
         o.senderId,
         o.peerId,
         o.senderName,

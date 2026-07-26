@@ -1,12 +1,16 @@
 import { Context } from "@fraqjs/fraq";
 import AiPlugin from "@fraqjs/plugin-ai";
+import KyselyPlugin from "@fraqjs/plugin-kysely";
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import type { AppConfig } from "./config.js";
 import { createObs, startObsServer, type Obs } from "./obs/index.js";
 import { App } from "./app.js";
+import { MemoryPlugin, MemorySchemaPlugin } from "./memory/plugin.js";
 
 /**
- * Wire a fraq Context into a complete bot: install AiPlugin → create App → get login info → attach
- * message handler → start. Shared by index.ts and tests to avoid wiring drift.
+ * Wire a Fraq Context into a complete bot. Plugin apply/start initializes AI + SQLite schema +
+ * legacy import before event sources connect; the dashboard starts only after Memory is ready.
  */
 export async function startBot(
   ctx: Context,
@@ -15,9 +19,27 @@ export async function startBot(
 ): Promise<App> {
   ctx.install(AiPlugin, config.ai);
   const app = new App(ctx, config, obs);
-  await app.setup(); // selfId (ctx.client HTTP, usable before start); Memory created here
-  // Start dashboard HTTP server after memory — so memory edit endpoints are ready immediately.
-  // Use a getter for memory to defer resolution (safe for restart/hot-reload).
+  if (config.memory.enabled) {
+    if (config.memory.databasePath !== ":memory:")
+      mkdirSync(dirname(config.memory.databasePath), { recursive: true });
+    ctx.install(KyselyPlugin, {
+      sqliteUrl: config.memory.databasePath,
+      autoVacuum: {
+        enabled: config.memory.autoVacuumIntervalMinutes > 0,
+        intervalMinutes: Math.max(config.memory.autoVacuumIntervalMinutes, 1),
+      },
+    });
+    ctx.install(MemorySchemaPlugin);
+    ctx.install(MemoryPlugin, {
+      config: config.memory,
+      obs,
+      onReady: (memory) => app.setMemory(memory),
+    });
+  }
+  await app.setup();
+  ctx.on("message_receive", app.handle);
+  ctx.on("group_nudge", app.handleGroupNudge);
+  await ctx.start();
   if (config.obs.enabled && config.obs.port > 0)
     startObsServer(
       obs,
@@ -26,9 +48,6 @@ export async function startBot(
       config.obs.bind,
       () => app.memorySystem,
     );
-  ctx.on("message_receive", app.handle);
-  ctx.on("group_nudge", app.handleGroupNudge);
-  await ctx.start(); // apply plugins (provide AiService) + start event stream
   return app;
 }
 

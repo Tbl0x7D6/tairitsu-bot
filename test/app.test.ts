@@ -130,19 +130,19 @@ describe("message trigger gates", () => {
   });
 
   it("observes a normal group message without running the agent", async () => {
-    vi.spyOn(Memory.prototype, "start").mockImplementation(() => undefined);
     const observe = vi
       .spyOn(Memory.prototype, "onGroupMessage")
       .mockImplementation(() => undefined);
     const model = createFixedModel();
     const config = createTestConfig(model, { memoryEnabled: true });
-    const { ctx } = await harness({ model, config });
+    const { ctx, app } = await harness({ model, config });
 
     await ctx.mock.receiveGroup({ groupId: GROUP_ID, userId: MEMBER_ID }, [
       inseg.text("普通群聊消息"),
     ]);
 
     await vi.waitFor(() => expect(observe).toHaveBeenCalledOnce());
+    expect(app.memorySystem).toBeInstanceOf(Memory);
     expect(observe).toHaveBeenCalledWith(
       GROUP_ID,
       expect.objectContaining({ senderId: MEMBER_ID, content: "普通群聊消息" }),

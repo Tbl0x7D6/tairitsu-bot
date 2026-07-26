@@ -86,8 +86,18 @@ export function startObsServer(
       return handleRun(id, res);
     }
     // Memory management (manual editing). Paths contain "/api/memory", separate from /api/runs.
-    if (url.startsWith("/api/memory"))
-      return handleMemoryRoute(req, res, url, getMemory);
+    if (url.startsWith("/api/memory")) {
+      void handleMemoryRoute(req, res, url, getMemory).catch((error) => {
+        if (res.headersSent) return res.end();
+        res.writeHead(500, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+      });
+      return;
+    }
     if (url === "/" || url === "/index.html") return handleIndex(res);
     // Static assets
     if (distExists && webDist) return handleStatic(url, webDist, res);
@@ -202,7 +212,7 @@ export function startObsServer(
   //   GET    /api/memory/groups/:peerId         read group facts
   //   PUT    /api/memory/groups/:peerId         replace facts
   //   DELETE /api/memory/groups/:peerId         delete
-  function handleMemoryRoute(
+  async function handleMemoryRoute(
     req: IncomingMessage,
     res: ServerResponse,
     url: string,
@@ -217,17 +227,17 @@ export function startObsServer(
     const refList = url === "/api/memory/reflections";
     const refOne = url.match(/^\/api\/memory\/reflections\/(.+)$/);
     if (refList && req.method === "GET") {
-      return json(res, mem.listReflections());
+      return json(res, await mem.listReflections());
     }
     if (refOne) {
       const key = decodeURIComponent(refOne[1]);
       if (req.method === "GET") {
-        const data = mem.getReflection(key);
+        const data = await mem.getReflection(key);
         if (!data) return notFound(res);
         return json(res, data);
       }
       if (req.method === "DELETE") {
-        return json(res, { deleted: mem.deleteReflection(key) });
+        return json(res, { deleted: await mem.deleteReflection(key) });
       }
       if (req.method === "PUT")
         return putFacts(req, res, (facts) => mem.updateReflection(key, facts));
@@ -236,18 +246,20 @@ export function startObsServer(
     const groupList = url === "/api/memory/groups";
     const groupOne = url.match(/^\/api\/memory\/groups\/(.+)$/);
     if (groupList && req.method === "GET") {
-      return json(res, mem.listGroupReflections());
+      return json(res, await mem.listGroupReflections());
     }
     if (groupOne) {
       const peerId = Number(decodeURIComponent(groupOne[1]));
       if (!Number.isFinite(peerId)) return badRequest(res, "invalid peerId");
       if (req.method === "GET") {
-        const data = mem.getGroupReflection(peerId);
+        const data = await mem.getGroupReflection(peerId);
         if (!data) return notFound(res);
         return json(res, data);
       }
       if (req.method === "DELETE") {
-        return json(res, { deleted: mem.deleteGroupReflection(peerId) });
+        return json(res, {
+          deleted: await mem.deleteGroupReflection(peerId),
+        });
       }
       if (req.method === "PUT")
         return putFacts(req, res, (facts) =>
@@ -261,7 +273,7 @@ export function startObsServer(
   async function putFacts(
     req: IncomingMessage,
     res: ServerResponse,
-    cb: (facts: MemoryFact[]) => boolean,
+    cb: (facts: MemoryFact[]) => Promise<boolean>,
   ) {
     let body = "";
     for await (const chunk of req) body += chunk;
@@ -278,7 +290,7 @@ export function startObsServer(
       )
     )
       return badRequest(res, "facts must be an array of {text, ts}");
-    const ok = cb(facts as MemoryFact[]);
+    const ok = await cb(facts as MemoryFact[]);
     res.writeHead(ok ? 200 : 404, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok }));
   }

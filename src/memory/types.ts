@@ -40,7 +40,7 @@ export interface MemorySectionData {
 
 /** One observation per trigger. Key = (peerId, seq). */
 export interface MemoryObservation {
-  /** For cross-reference: corresponding obs raw flow filename prefix. */
+  /** For cross-reference with the corresponding observability run. */
   runId: string;
   peerId: number;
   seq: number;
@@ -67,7 +67,7 @@ export interface MemoryFact {
   ts: number;
 }
 
-/** Lightweight observation index entry (minus transcript + runId). Used by inject/reflect, zero file reads. */
+/** Lightweight observation query projection (minus transcript + runId). */
 export interface ObsIndexEntry {
   peerId: number;
   seq: number;
@@ -141,7 +141,7 @@ export interface GroupReflection {
 }
 
 // Memory management list entries (shared by HTTP and future QQ commands).
-// Produced by the Memory facade, not exposed directly from file structure.
+// Produced by the Memory facade, independent of database table layout.
 
 /** Scope dimension: granularity of person memory (per-session member / global cross-scene). */
 export type ReflectionScope = "per_session" | "global";
@@ -149,12 +149,12 @@ export type ReflectionScope = "per_session" | "global";
 /**
  * A memory list entry (person or group). Summary only for display, no full facts.
  *
- * key is the stable on-disk key (also used for edit/delete): person per_session is "peerId_senderId",
+ * key is the stable database key (also used for edit/delete): person per_session is "peerId_senderId",
  * global is "senderId"; group is "peerId". scopeMode determines which key format new memories use,
  * but list/edit/delete treats both key types uniformly (historical data may span scopes).
  */
 export interface ReflectionEntry {
-  /** On-disk filename (minus .json). Passed back as-is for edit/delete. */
+  /** Stable scope key passed back as-is for edit/delete. */
   key: string;
   kind: "person" | "group";
   /** Granularity of person memory ownership. Always undefined for group entries. */

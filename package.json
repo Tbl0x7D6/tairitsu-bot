@@ -31,8 +31,10 @@
     "@ai-sdk/openai-compatible": "^3.0.14",
     "@fraqjs/fraq": "^0.14.0",
     "@fraqjs/plugin-ai": "^0.6.1",
+    "@fraqjs/plugin-kysely": "0.3.0",
     "ai": "^7.0.37",
     "dockerode": "^5.0.1",
+    "kysely": "^0.29.4",
     "tar-stream": "^3.2.0",
     "zod": "^4.4.3"
   },

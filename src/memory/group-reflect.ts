@@ -47,10 +47,10 @@ export async function reflectGroup(o: {
   model: LanguageModel;
   config: ConversationConfig;
 }): Promise<GroupReflection | undefined> {
-  const entries = o.store.allConversationsInPeer(o.peerId);
+  const entries = await o.store.allConversationsInPeer(o.peerId);
   if (entries.length === 0) return undefined;
   const recent = entries.slice(-MAX_GROUP_REFLECT_INPUT);
-  const old = o.store.readGroupReflection(o.peerId);
+  const old = await o.store.readGroupReflection(o.peerId);
 
   const oldFactsText =
     old && old.facts.length > 0
@@ -98,9 +98,8 @@ export async function reflectGroup(o: {
     basedOn,
     version: (old?.version ?? 0) + 1,
   };
-  o.store.writeGroupReflection(ref);
-
-  o.store.markConversationsReflected(
+  await o.store.writeGroupReflectionAndMark(
+    ref,
     entries.map((e) => ({ peerId: e.peerId, endSeq: e.endSeq })),
   );
 

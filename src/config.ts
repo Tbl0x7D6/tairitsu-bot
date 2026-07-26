@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve, sep } from "node:path";
 import type { AiPluginOptions } from "@fraqjs/plugin-ai";
 
 // Session configuration
@@ -85,8 +86,14 @@ export interface SessionConfig {
  */
 export interface MemoryConfig {
   enabled: boolean;
-  /** Memory storage directory (observations/ + reflections/ subdirectories). Default "data/memory". */
+  /** Legacy JSON directory used only by the one-time importer. Default "data/memory". */
   storageDir: string;
+  /** SQLite database path managed by KyselyPlugin. Default "data/memory.sqlite". */
+  databasePath: string;
+  /** Import legacy JSON on startup until a verified import succeeds. */
+  importLegacyJson: boolean;
+  /** SQLite VACUUM interval in minutes; 0 disables. Default 1440 (daily). */
+  autoVacuumIntervalMinutes: number;
   /** per_session (default) = scene isolation, private chat learnings don't surface in groups; global = cross-scene merge. */
   scopeMode: "per_session" | "global";
   /** Max core facts per person. Default 20. */
@@ -223,6 +230,9 @@ const DEFAULTS = {
   memory: {
     enabled: true,
     storageDir: "data/memory",
+    databasePath: "data/memory.sqlite",
+    importLegacyJson: true,
+    autoVacuumIntervalMinutes: 1440,
     scopeMode: "per_session" as const,
     maxFactsPerUser: 20,
     observationModel: "memory",
@@ -289,6 +299,33 @@ export function resolveConfig(raw: RawConfig): AppConfig {
   if (!ai) throw new Error("config.json: missing ai config block");
   const sessions = raw.sessions ?? {};
   validateNudgeReplyConfigs(sessions);
+  const memory: MemoryConfig = {
+    ...DEFAULTS.memory,
+    ...raw.memory,
+    conversation: {
+      ...DEFAULTS.memory.conversation,
+      ...raw.memory?.conversation,
+    },
+  };
+  if (!memory.databasePath.trim())
+    throw new Error("config.json: memory.databasePath must not be empty");
+  if (
+    !Number.isFinite(memory.autoVacuumIntervalMinutes) ||
+    memory.autoVacuumIntervalMinutes < 0
+  )
+    throw new Error(
+      "config.json: memory.autoVacuumIntervalMinutes must be a non-negative number",
+    );
+  if (
+    memory.importLegacyJson &&
+    memory.databasePath !== ":memory:" &&
+    resolve(memory.databasePath).startsWith(
+      `${resolve(memory.storageDir)}${sep}`,
+    )
+  )
+    throw new Error(
+      "config.json: memory.databasePath must be outside memory.storageDir while legacy import is enabled",
+    );
   return {
     baseUrl: raw.baseUrl ?? "http://localhost:3000",
     accessToken: raw.accessToken,
@@ -301,14 +338,7 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     agent: { ...DEFAULTS.agent, ...raw.agent },
     tone: { ...DEFAULTS.tone, ...raw.tone },
     session: { ...DEFAULTS.session, ...raw.session },
-    memory: {
-      ...DEFAULTS.memory,
-      ...raw.memory,
-      conversation: {
-        ...DEFAULTS.memory.conversation,
-        ...raw.memory?.conversation,
-      },
-    },
+    memory,
     security: { ...DEFAULTS.security, ...raw.security },
     sandbox: {
       image: DEFAULTS.sandbox.image,
@@ -339,7 +369,9 @@ export function getEnabledIds(config: AppConfig): Set<number> {
   );
 }
 
-function validateNudgeReplyConfigs(sessions: Record<string, SessionEntry>): void {
+function validateNudgeReplyConfigs(
+  sessions: Record<string, SessionEntry>,
+): void {
   for (const [id, session] of Object.entries(sessions)) {
     const config = session.nudgeReplies;
     if (!config || config.enabled === false) continue;
