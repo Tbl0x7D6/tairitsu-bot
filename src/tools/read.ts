@@ -1,8 +1,8 @@
-import { tool } from "ai";
+import { tool, type Tool } from "ai";
 import { z } from "zod";
 import type { RunScope } from "../sandbox/manager.js";
 
-export function createReadTool(scope: RunScope) {
+export function createReadTool(scope: RunScope): Tool {
   return tool({
     description: "读取容器内 /workspace 下的文件内容",
     inputSchema: z.object({

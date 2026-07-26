@@ -29,7 +29,7 @@ function providerOptionsFor(thinking?: ThinkingPreset) {
 /** Construct the main conversation Agent. Tools are pre-assembled by scene/permissions (see tools/index.ts buildTools). */
 export function createMainAgent(
   o: MainAgentOptions,
-): ToolLoopAgent<never, ToolSet, never> {
+): ToolLoopAgent<never, ToolSet> {
   const providerOptions = providerOptionsFor(o.thinking);
   return new ToolLoopAgent({
     model: o.model,

@@ -12,7 +12,7 @@ import { createMainAgent } from "./agent/main-agent.js";
 import { wrapLanguageModel } from "ai";
 import {
   createObsMiddleware,
-  isLanguageModelV3,
+  isWrappableLanguageModel,
 } from "./obs/model-middleware.js";
 import { runAgent } from "./agent/runner.js";
 import {
@@ -286,7 +286,7 @@ export class App {
       );
       const baseModel = this.ai.model("agent");
       const model =
-        this.config.obs.enabled && isLanguageModelV3(baseModel)
+        this.config.obs.enabled && isWrappableLanguageModel(baseModel)
           ? wrapLanguageModel({
               model: baseModel,
               middleware: createObsMiddleware(this.obs, runId),

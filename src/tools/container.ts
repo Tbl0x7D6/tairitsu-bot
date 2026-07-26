@@ -1,4 +1,4 @@
-import { tool } from "ai";
+import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import type { RunScope } from "../sandbox/manager.js";
 
@@ -6,7 +6,7 @@ import type { RunScope } from "../sandbox/manager.js";
  * Switch to a historical container by Docker short ID (12 hex chars).
  * ID comes from the "container=xxx" marker in history messages.
  */
-export function createSwitchContainerTool(scope: RunScope) {
+export function createSwitchContainerTool(scope: RunScope): ToolSet {
   return {
     switch_container: tool({
       description:

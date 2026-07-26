@@ -27,7 +27,7 @@
         "models": ["deepseek-v4-pro", "deepseek-v4-flash"]
       },
       "zhipu": {
-        "sdk": "@ai-sdk/openai",
+        "sdk": "@ai-sdk/openai-compatible",
         "options": {
           "apiKey": "...",
           "baseURL": "https://open.bigmodel.cn/api/paas/v4"

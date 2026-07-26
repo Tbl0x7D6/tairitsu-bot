@@ -89,7 +89,6 @@ After the main agent produces a draft, a second fast model (non-thinking, low te
 | Module            | Purpose                                                         |
 | ----------------- | --------------------------------------------------------------- |
 | `src/config.ts`   | Config loading, defaults, validation                            |
-| `src/ai.ts`       | fraq plugin: AI model management                                |
 | `src/app.ts`      | Core: message handling pipeline                                 |
 | `src/bot.ts`      | Bot wiring (plugin install, obs server, handlers)               |
 | `src/index.ts`    | Entry point                                                     |

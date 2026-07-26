@@ -9,7 +9,7 @@ export type Scene = "group" | "friend" | "temp";
 
 import type { MemoryFact } from "../memory/types.js";
 
-/** Serialized request message part (mirrors LanguageModelV3 content part, JSON-safe). */
+/** Serialized request message part (mirrors wire-level AI SDK model content, JSON-safe). */
 export type PromptPart =
   | { type: "text"; text: string }
   | { type: "reasoning"; text: string }

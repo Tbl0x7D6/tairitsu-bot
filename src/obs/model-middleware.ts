@@ -1,11 +1,9 @@
-import type { LanguageModelMiddleware } from "ai";
+import type { LanguageModel, LanguageModelMiddleware } from "ai";
 import type { PromptPart, SerializedPromptMessage } from "./events.js";
 import type { Obs } from "./bus.js";
 
-/** Extract the wire-level V3 model type from the public middleware type (ai doesn't export LanguageModelV3 directly). */
-type V3Model = Parameters<
-  NonNullable<LanguageModelMiddleware["transformParams"]>
->[0]["model"];
+/** Object-backed models accepted by AI SDK 7's wrapLanguageModel (string registry IDs are excluded). */
+type WrappableLanguageModel = Exclude<LanguageModel, string>;
 
 /**
  * AI SDK model middleware: captures each model call's request prompt at the wire layer,
@@ -20,7 +18,7 @@ export function createObsMiddleware(
 ): LanguageModelMiddleware {
   let callIndex = 0;
   return {
-    specificationVersion: "v3",
+    specificationVersion: "v4",
     transformParams: async ({ params, model }) => {
       callIndex += 1;
       obs.emit({
@@ -95,11 +93,12 @@ function serializePart(p: WirePart): PromptPart {
   }
 }
 
-/** Runtime check: is baseModel a wrappable LanguageModelV3 instance (excluding string/v2). */
-export function isLanguageModelV3(m: unknown): m is V3Model {
-  return (
-    typeof m === "object" &&
-    m !== null &&
-    (m as { specificationVersion?: unknown }).specificationVersion === "v3"
-  );
+/** Runtime check for object-backed AI SDK models that wrapLanguageModel can normalize to V4. */
+export function isWrappableLanguageModel(
+  model: unknown,
+): model is WrappableLanguageModel {
+  if (typeof model !== "object" || model === null) return false;
+  const version = (model as { specificationVersion?: unknown })
+    .specificationVersion;
+  return version === "v2" || version === "v3" || version === "v4";
 }

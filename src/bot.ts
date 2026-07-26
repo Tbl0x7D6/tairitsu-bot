@@ -1,5 +1,5 @@
 import { Context } from "@fraqjs/fraq";
-import { AiPlugin } from "./ai.js";
+import AiPlugin from "@fraqjs/plugin-ai";
 import type { AppConfig } from "./config.js";
 import { createObs, startObsServer, type Obs } from "./obs/index.js";
 import { App } from "./app.js";

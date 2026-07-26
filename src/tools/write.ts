@@ -1,8 +1,8 @@
-import { tool } from "ai";
+import { tool, type Tool } from "ai";
 import { z } from "zod";
 import type { RunScope } from "../sandbox/manager.js";
 
-export function createWriteTool(scope: RunScope) {
+export function createWriteTool(scope: RunScope): Tool {
   return tool({
     description: "将内容写入容器内 /workspace 下的文件",
     inputSchema: z.object({
