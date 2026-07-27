@@ -78,7 +78,9 @@ Each message processing is a `run`. All events carry `runId` for aggregation: `a
 - **Console**: color-coded development output
 - **Persistence**: per-run JSONL files in `data/obs/`, TTL-based cleanup (default 7 days), replay on restart
 - **HTTP/SSE** (port 9321): `GET /api/snapshot`, `GET /api/runs/:id`, `GET /events` (SSE with Last-Event-ID resume)
-- **Web frontend** (`web/`): React + TypeScript + Vite; run list, step accordion, request message tree viewer, tone pass comparison. Build with `pnpm web:build`
+- **Web frontend** (`web/`): Vue 3 + TypeScript + Vite + Naive UI; responsive run list, step/message/tool viewer, raw event stream, tone pass comparison, and memory editor. Build with `pnpm web:build`
+
+Naive UI is pinned to 2.44.1. Run `pnpm docs:naive-ui` to cache the matching Chinese guides, component API docs, and demos under `.cache/naive-ui-docs/`; see `docs/naive-ui.md` for the component mapping.
 
 ## Tone Pass
 

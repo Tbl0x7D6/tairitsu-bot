@@ -1,0 +1,11 @@
+{
+  "version": "2.44.1",
+  "tag": "v2.44.1",
+  "commit": "22b36122c37cad84ce78c6a891d76be950bdcdef",
+  "archiveUrl": "https://codeload.github.com/tusen-ai/naive-ui/tar.gz/refs/tags/v2.44.1",
+  "expected": {
+    "componentEntries": 97,
+    "componentDemos": 918,
+    "guideFiles": 25
+  }
+}

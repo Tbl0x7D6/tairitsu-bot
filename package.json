@@ -11,8 +11,11 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "docs:naive-ui": "node scripts/dump-naive-ui-docs.mjs",
     "web:dev": "pnpm -C web dev",
     "web:build": "pnpm -C web build",
+    "web:test": "pnpm -C web test",
+    "web:typecheck": "pnpm -C web typecheck",
     "sandbox:build": "docker build -t tairitsu-sandbox:latest sandbox/",
     "prepare": "simple-git-hooks"
   },
