@@ -20,18 +20,27 @@ importers:
       '@fraqjs/plugin-ai':
         specifier: ^0.6.1
         version: 0.6.1(@fraqjs/fraq@0.14.0)
+      '@fraqjs/plugin-hono':
+        specifier: 0.2.1
+        version: 0.2.1(@fraqjs/fraq@0.14.0)
       '@fraqjs/plugin-kysely':
         specifier: 0.3.0
         version: 0.3.0(@fraqjs/fraq@0.14.0)
       '@fraqjs/plugin-message-store':
         specifier: 0.3.1
         version: 0.3.1(@fraqjs/fraq@0.14.0)(@fraqjs/plugin-kysely@0.3.0(@fraqjs/fraq@0.14.0))
+      '@hono/node-server':
+        specifier: 2.0.10
+        version: 2.0.10(hono@4.12.31)
       ai:
         specifier: ^7.0.37
         version: 7.0.37(zod@4.4.3)
       dockerode:
         specifier: ^5.0.1
         version: 5.0.1
+      hono:
+        specifier: 4.12.31
+        version: 4.12.31
       kysely:
         specifier: ^0.29.4
         version: 0.29.4
@@ -323,6 +332,11 @@ packages:
     peerDependencies:
       '@fraqjs/fraq': ^0.14.0
 
+  '@fraqjs/plugin-hono@0.2.1':
+    resolution: {integrity: sha512-qvMU0mT34N42+5ci4pxO6dSxULFXWnLrZYLxtveqBezAuWce3ric/8ppMpXT1JyBpJGixmVWh/gZI5o8I3tKpA==}
+    peerDependencies:
+      '@fraqjs/fraq': ^0.14.0
+
   '@fraqjs/plugin-kysely@0.3.0':
     resolution: {integrity: sha512-m7QUbLAfxYF9GQROEUaRb3/hm7DRTgOWXv1du7XRE3UyqUcilGSVszbIQFVF4hU2zwjFmZsLv/2T3Me7xSMI8A==}
     engines: {node: '>=22.13'}
@@ -354,6 +368,12 @@ packages:
     resolution: {integrity: sha512-wtF6h+DY6M3YaDBPAmvuuA6jV8Sif9MjtOI5euKFWRgCDl5PeDpPsHR9u2l6St5ceY8AZgoNDww5+HvEsXFsGg==}
     engines: {node: '>=6'}
     hasBin: true
+
+  '@hono/node-server@2.0.10':
+    resolution: {integrity: sha512-ZcnNVhKTmyDJeg0UlnZjvM73JBsTAuhrH/J4fjwGOw59PwOW51r4J+p6CsKZWXdKSme4MFqU62CZMOsdDrU4CA==}
+    engines: {node: '>=20'}
+    peerDependencies:
+      hono: ^4
 
   '@jridgewell/sourcemap-codec@1.5.5':
     resolution: {integrity: sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og==}
@@ -806,6 +826,10 @@ packages:
     resolution: {integrity: sha512-QRbvDIbx6YklUe6RxeTeleMR0yv3cYH6PsPZHcnVn7xv7zO1BHN8r0XETu8n6Ye3Q+ahtSarc3WgtNWmehIBfA==}
     engines: {node: '>=18'}
 
+  hono@4.12.31:
+    resolution: {integrity: sha512-zJIHFrl6bq3RDd2YusFNCDlM8qUprxKswyi/OPzPyzKDdyBXDqWx8bZlZ7R+saTdSTatUmb3O7K4SspGPaEOQg==}
+    engines: {node: '>=16.9.0'}
+
   htmlparser2@12.0.0:
     resolution: {integrity: sha512-Tz7u1i95/g2x2jz81+x0FBVhBhY5aRTvD3tXXdFaljuNdzDLJ8UGNRrTcj2cgQvAg3iW/h77Fz15nLW0L0CrZw==}
     engines: {node: '>=20.19.0'}
@@ -1241,6 +1265,18 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
+  ws@8.21.1:
+    resolution: {integrity: sha512-+0NTnW77fFN/DjQi6k/Sq/Yvk4Sgajw7urW8V+asjXnRgDs9gyGkdb7EzgfhA4goXsRIZKE28fzIXBHEzhuiWw==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   xml-formatter@3.7.0:
     resolution: {integrity: sha512-+8qTc3zv2UcJ1v9IsSIce37Dl4MQG14Cp7tWrwmy202UaI1wqRukw5QMX1JHsV+DX64yw77EgGsj2s5wGvuMbQ==}
     engines: {node: '>= 16'}
@@ -1467,6 +1503,16 @@ snapshots:
       xml-formatter: 3.7.0
       zod: 4.4.3
 
+  '@fraqjs/plugin-hono@0.2.1(@fraqjs/fraq@0.14.0)':
+    dependencies:
+      '@fraqjs/fraq': 0.14.0
+      '@hono/node-server': 2.0.10(hono@4.12.31)
+      hono: 4.12.31
+      ws: 8.21.1
+    transitivePeerDependencies:
+      - bufferutil
+      - utf-8-validate
+
   '@fraqjs/plugin-kysely@0.3.0(@fraqjs/fraq@0.14.0)':
     dependencies:
       '@fraqjs/fraq': 0.14.0
@@ -1499,6 +1545,10 @@ snapshots:
       long: 5.3.2
       protobufjs: 7.6.4
       yargs: 17.7.3
+
+  '@hono/node-server@2.0.10(hono@4.12.31)':
+    dependencies:
+      hono: 4.12.31
 
   '@jridgewell/sourcemap-codec@1.5.5': {}
 
@@ -1907,6 +1957,8 @@ snapshots:
 
   get-east-asian-width@1.6.0: {}
 
+  hono@4.12.31: {}
+
   htmlparser2@12.0.0:
     dependencies:
       domelementtype: 3.0.0
@@ -2314,6 +2366,8 @@ snapshots:
       strip-ansi: 7.2.0
 
   wrappy@1.0.2: {}
+
+  ws@8.21.1: {}
 
   xml-formatter@3.7.0:
     dependencies:

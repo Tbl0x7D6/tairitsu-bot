@@ -1,11 +1,12 @@
 import { Context } from "@fraqjs/fraq";
 import AiPlugin from "@fraqjs/plugin-ai";
+import HonoPlugin from "@fraqjs/plugin-hono";
 import KyselyPlugin from "@fraqjs/plugin-kysely";
 import MessageStorePlugin from "@fraqjs/plugin-message-store";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AppConfig } from "./config.js";
-import { createObs, startObsServer, type Obs } from "./obs/index.js";
+import { createObs, ObsHttpPlugin, type Obs } from "./obs/index.js";
 import { App } from "./app.js";
 import { MemoryPlugin, MemorySchemaPlugin } from "./memory/plugin.js";
 import { OutgoingMessageStorePlugin } from "./message-store/outbox-plugin.js";
@@ -47,18 +48,22 @@ export async function startBot(
       onReady: (memory) => app.setMemory(memory),
     });
   }
+  if (config.obs.enabled && config.obs.port > 0) {
+    ctx.install(HonoPlugin, {
+      host: config.obs.bind,
+      port: config.obs.port,
+    });
+    ctx.install(ObsHttpPlugin, {
+      obs,
+      webDist: config.obs.webDist,
+      authToken: config.obs.authToken,
+      getMemory: () => app.memorySystem,
+    });
+  }
   await app.setup();
   ctx.on("message_receive", app.handle);
   ctx.on("group_nudge", app.handleGroupNudge);
   await ctx.start();
-  if (config.obs.enabled && config.obs.port > 0)
-    startObsServer(
-      obs,
-      config.obs.port,
-      config.obs.webDist,
-      config.obs.bind,
-      () => app.memorySystem,
-    );
   return app;
 }
 

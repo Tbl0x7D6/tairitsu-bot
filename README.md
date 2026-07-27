@@ -77,8 +77,21 @@ Each message processing is a `run`. All events carry `runId` for aggregation: `a
 
 - **Console**: color-coded development output
 - **Persistence**: per-run JSONL files in `data/obs/`, TTL-based cleanup (default 7 days), replay on restart
-- **HTTP/SSE** (port 9321): `GET /api/snapshot`, `GET /api/runs/:id`, `GET /events` (SSE with Last-Event-ID resume)
+- **HTTP/SSE** (port 9321): the official `@fraqjs/plugin-hono` owns the listener and shutdown lifecycle; the local observability plugin registers run/memory APIs, static assets, and `GET /events` (SSE with Last-Event-ID resume and heartbeat)
 - **Web frontend** (`web/`): Vue 3 + TypeScript + Vite + Naive UI; responsive run list, step/message/tool viewer, raw event stream, tone pass comparison, and memory editor. Build with `pnpm web:build`
+
+The dashboard binds to `127.0.0.1` by default. A non-loopback bind is rejected unless `obs.authToken` is set:
+
+```json
+{
+  "obs": {
+    "bind": "0.0.0.0",
+    "authToken": "replace-with-a-long-random-secret"
+  }
+}
+```
+
+API clients send `Authorization: Bearer <token>`. In a browser, use `dashboard` as the HTTP Basic username and the token as its password. Put externally reachable deployments behind TLS; the dashboard contains conversation text, prompts, tool results, and memory.
 
 Naive UI is pinned to 2.44.1. Run `pnpm docs:naive-ui` to cache the matching Chinese guides, component API docs, and demos under `.cache/naive-ui-docs/`; see `docs/naive-ui.md` for the component mapping.
 

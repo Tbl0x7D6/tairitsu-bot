@@ -184,11 +184,12 @@ export interface ObsConfig {
   /** SSE/HTTP dashboard port; 0 = no server (console sink only). */
   port: number;
   /**
-   * Listen address. Default "127.0.0.1" (localhost only): the dashboard has no auth and
-   * exposes all conversations/system prompts/tool results/memory. Never expose to containers or LAN.
-   * Set to "0.0.0.0" only when you need remote access.
+   * Listen address. Default "127.0.0.1" (localhost only). Non-loopback binds require
+   * authToken and should normally sit behind a TLS reverse proxy.
    */
   bind: string;
+  /** API Bearer token / browser Basic password. Mandatory outside loopback. */
+  authToken: string | null;
   /** Whether to persist each run to dataDir/<runId>.jsonl */
   persist: boolean;
   /** Persistence directory */
@@ -284,6 +285,7 @@ const DEFAULTS = {
     enabled: true,
     port: 9321,
     bind: "127.0.0.1",
+    authToken: null,
     persist: true,
     dataDir: "data/obs",
     ttlDays: 7,
@@ -342,6 +344,7 @@ export function resolveConfig(raw: RawConfig): AppConfig {
       ...raw.memory?.conversation,
     },
   };
+  const obs: ObsConfig = { ...DEFAULTS.obs, ...raw.obs };
   if (!database.path.trim())
     throw new Error("config.json: database.path must not be empty");
   if (
@@ -364,6 +367,16 @@ export function resolveConfig(raw: RawConfig): AppConfig {
   )
     throw new Error(
       "config.json: messageStore.autoFlush.maxAgeDays must be a non-negative number",
+    );
+  const loopbackBinds = new Set(["127.0.0.1", "::1", "localhost"]);
+  if (
+    obs.enabled &&
+    obs.port > 0 &&
+    !loopbackBinds.has(obs.bind.toLowerCase()) &&
+    !obs.authToken?.trim()
+  )
+    throw new Error(
+      "config.json: obs.authToken is required when obs.bind is not loopback",
     );
   return {
     baseUrl: raw.baseUrl ?? "http://localhost:3000",
@@ -396,7 +409,7 @@ export function resolveConfig(raw: RawConfig): AppConfig {
       noNewPrivileges:
         raw.sandbox?.noNewPrivileges ?? DEFAULTS.sandbox.noNewPrivileges,
     },
-    obs: { ...DEFAULTS.obs, ...raw.obs },
+    obs,
   };
 }
 

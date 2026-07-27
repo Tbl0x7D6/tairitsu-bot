@@ -114,6 +114,7 @@
     "enabled": true,
     "port": 9321,
     "bind": "127.0.0.1",
+    "authToken": null,
     "persist": true,
     "dataDir": "data/obs",
     "ttlDays": 7,
