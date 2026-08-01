@@ -76,6 +76,55 @@ Per-group poke replies can be configured under `sessions.<groupId>.nudgeReplies`
 }
 ```
 
+### Knowledge bases
+
+Knowledge bases are generic, read-only JSONL files and are kept separate from personal memory. Register any number of named bases globally, then select one per group. A group without `sessions.<groupId>.knowledge` does not receive the `search_knowledge` tool; private chats never receive it.
+
+```json
+{
+  "knowledge": {
+    "bases": {
+      "campus-handbook": {
+        "path": ".cache/knowledge/thubook/chunks.jsonl",
+        "toolDescription": "在校园手册中检索资料；只在问题与校园信息有关时调用。",
+        "maxResults": 5
+      }
+    }
+  },
+  "sessions": {
+    "123456789": {
+      "enabled": true,
+      "knowledge": {
+        "base": "campus-handbook",
+        "toolDescription": "群友询问校园生活或学习信息时，用简短关键词检索。"
+      }
+    }
+  }
+}
+```
+
+The per-group `toolDescription` is optional and overrides the base description. Each non-empty line in the configured file must have this shape; additional fields are ignored:
+
+```json
+{
+  "id": "stable-id",
+  "title": "Document title",
+  "headings": ["Section", "Subsection"],
+  "text": "Chunk text"
+}
+```
+
+Search results contain only the title, heading path, and text. URLs are stripped before the result reaches the agent, even if the JSONL source contains them. Restart the bot after replacing a knowledge file.
+
+The temporary THUBook dumper is standalone Python and uses no project dependency:
+
+```bash
+python3 scripts/dump-thubook.py
+python3 scripts/dump-thubook.py --max-pages 5 --delay-ms 500
+```
+
+It writes the loadable file to `.cache/knowledge/thubook/chunks.jsonl`, plus an audit copy of full pages and a manifest.
+
 ## Sandbox
 
 The default image `tairitsu-sandbox:latest` (built from `sandbox/Dockerfile`) includes Python 3 (numpy, scipy, matplotlib, seaborn, pandas, sympy, Pillow, requests, beautifulsoup4, lxml, openpyxl), curl, git, CJK fonts, LaTeX (xelatex + ctex), and [obscura](https://github.com/h4ckf0r0day/obscura) (headless browser). PEP 668 is lifted so `pip install` works inside the container.
@@ -127,6 +176,7 @@ After the main agent produces a draft, a second fast model (non-thinking, low te
 | `src/index.ts`       | Entry point                                                     |
 | `src/agent/`         | Agent creation, runner, tone pass                               |
 | `src/memory/`        | Memory system (observe/reflect/inject/recall/conversation)      |
+| `src/knowledge/`     | Generic per-group JSONL knowledge loading and retrieval         |
 | `src/message-store/` | Outgoing-message durability adapter for the official store      |
 | `src/obs/`           | Observability (events, bus, persistence, console, HTTP/SSE)     |
 | `src/preprocess/`    | Chat message merging for context                                |

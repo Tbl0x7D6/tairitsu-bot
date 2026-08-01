@@ -1,6 +1,9 @@
 import type { MockContext } from "@fraqjs/plugin-mock";
 import { inseg } from "@fraqjs/plugin-mock";
 import { MessageStoreService } from "@fraqjs/plugin-message-store";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Memory } from "../src/memory/index.js";
 import {
@@ -35,6 +38,23 @@ vi.mock("../src/sandbox/registry.js", () => ({
 }));
 
 const contexts: MockContext[] = [];
+const tempDirs: string[] = [];
+
+function createKnowledgeFile(): string {
+  const directory = mkdtempSync(join(tmpdir(), "sakiko-knowledge-"));
+  tempDirs.push(directory);
+  const path = join(directory, "chunks.jsonl");
+  writeFileSync(
+    path,
+    `${JSON.stringify({
+      id: "campus-1",
+      title: "校园手册",
+      headings: ["食堂"],
+      text: "观畴园营业时间",
+    })}\n`,
+  );
+  return path;
+}
 
 function flushEventQueue(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
@@ -54,6 +74,9 @@ beforeEach(() => {
 
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map((ctx) => ctx.stop()));
+  for (const directory of tempDirs.splice(0)) {
+    rmSync(directory, { recursive: true, force: true });
+  }
   vi.restoreAllMocks();
 });
 
@@ -128,6 +151,57 @@ describe("message trigger gates", () => {
     ]);
 
     await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(1));
+  });
+
+  it("mounts the selected knowledge base only for its configured group", async () => {
+    const model = createFixedModel();
+    const knowledgePath = createKnowledgeFile();
+    const groupDescription = "只在校园问题需要资料时检索";
+    const config = createTestConfig(model, {
+      sessions: {
+        [GROUP_ID]: {
+          enabled: true,
+          knowledge: {
+            base: "campus",
+            toolDescription: groupDescription,
+          },
+        },
+        [FRIEND_ID]: { enabled: true },
+      },
+      knowledge: {
+        bases: {
+          campus: {
+            path: knowledgePath,
+            toolDescription: "base description",
+            maxResults: 5,
+          },
+        },
+      },
+    });
+    const { ctx } = await harness({ model, config });
+
+    await ctx.mock.receiveGroup({ groupId: GROUP_ID, userId: MEMBER_ID }, [
+      inseg.mention(SELF_ID, "test-bot"),
+      inseg.text("食堂几点开"),
+    ]);
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(1));
+    const groupTool = model.doStreamCalls[0]?.tools?.find(
+      (candidate) => candidate.name === "search_knowledge",
+    );
+    expect(groupTool).toMatchObject({
+      type: "function",
+      description: groupDescription,
+    });
+
+    await ctx.mock.receiveFriend({ userId: FRIEND_ID }, [
+      inseg.text("食堂几点开"),
+    ]);
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(2));
+    expect(model.doStreamCalls[1]?.tools).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "search_knowledge" }),
+      ]),
+    );
   });
 
   it("observes a normal group message without running the agent", async () => {

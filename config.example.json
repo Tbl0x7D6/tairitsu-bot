@@ -5,6 +5,11 @@
     "123456789": {
       "enabled": true,
       "admins": [10001, 10002],
+      "knowledge": {
+        "enabled": true,
+        "base": "campus-handbook",
+        "toolDescription": "当群友询问校园生活、学习或办事信息时，先用简短关键词检索群知识库。"
+      },
       "nudgeReplies": {
         "enabled": true,
         "messages": [
@@ -76,6 +81,15 @@
       "enabled": true,
       "intervalMinutes": 60,
       "maxAgeDays": 30
+    }
+  },
+  "knowledge": {
+    "bases": {
+      "campus-handbook": {
+        "path": ".cache/knowledge/thubook/chunks.jsonl",
+        "toolDescription": "在校园手册知识库中检索资料；仅在问题与校园信息有关时调用。",
+        "maxResults": 5
+      }
     }
   },
   "memory": {

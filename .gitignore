@@ -1,5 +1,7 @@
 node_modules/
 dist/
+__pycache__/
+*.pyc
 config.json
 data/
 *.log
@@ -9,3 +11,4 @@ web/node_modules/
 web/dist/
 web/tsconfig.tsbuildinfo
 .cache/naive-ui-docs/
+.cache/knowledge/

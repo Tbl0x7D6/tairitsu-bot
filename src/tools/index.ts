@@ -14,6 +14,10 @@ import { createDescribeImageTool } from "./vision.js";
 import { MessageResources } from "../preprocess/resources.js";
 import { createRecallMemoryTool } from "./memory.js";
 import type { Memory } from "../memory/index.js";
+import {
+  createKnowledgeSearchTool,
+  type KnowledgeToolOptions,
+} from "./knowledge.js";
 
 export { createReadTool } from "./read.js";
 export { createWriteTool } from "./write.js";
@@ -36,6 +40,8 @@ export interface BuildToolsOptions {
   resources?: MessageResources;
   /** Memory system; when provided, recall_memory tool is mounted. */
   memory?: Memory;
+  /** Group-selected knowledge base; when provided, search_knowledge is mounted. */
+  knowledge?: KnowledgeToolOptions;
   /** Vision model instance; when provided, describe_image tool (image understanding) is mounted. Not mounted if absent. */
   visionModel?: LanguageModel;
 }
@@ -53,6 +59,7 @@ export function buildTools({
   scope,
   resources,
   memory,
+  knowledge,
   visionModel,
 }: BuildToolsOptions): ToolSet {
   const messageResources = resources ?? new MessageResources();
@@ -65,6 +72,7 @@ export function buildTools({
     ...createDownloadFileTool(qq, scope, messageResources),
     ...(qq.botIsAdmin ? createGroupAdminTools(qq) : {}),
     ...(memory ? createRecallMemoryTool(memory, qq) : {}),
+    ...(knowledge ? createKnowledgeSearchTool(knowledge) : {}),
     ...(visionModel
       ? createDescribeImageTool(messageResources, visionModel)
       : {}),

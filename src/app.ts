@@ -21,6 +21,7 @@ import {
 } from "./agent/tone-pass.js";
 import { buildSystemPrompt } from "./prompt/persona.js";
 import { Memory } from "./memory/index.js";
+import { KnowledgeRegistry } from "./knowledge/index.js";
 import { buildTonePrompt } from "./prompt/tone.js";
 import {
   createChatMessage,
@@ -48,6 +49,7 @@ export class App {
   selfId = 0;
   private readonly enabledIds: Set<number>;
   private readonly history: HistoryCache;
+  private readonly knowledge: KnowledgeRegistry;
   private memory?: Memory;
 
   /** Memory system (undefined when disabled). Injected into obs server for memory edit endpoints. */
@@ -67,6 +69,16 @@ export class App {
   ) {
     this.enabledIds = getEnabledIds(config);
     this.history = new HistoryCache(config.session.historyMax);
+    const selectedKnowledgeBases = Object.values(config.sessions).flatMap(
+      (session) =>
+        session.knowledge && session.knowledge.enabled !== false
+          ? [session.knowledge.base]
+          : [],
+    );
+    this.knowledge = new KnowledgeRegistry(
+      config.knowledge,
+      selectedKnowledgeBases,
+    );
   }
 
   /** Lazy-resolved: AiService is provided by AiPlugin during ctx.start(). */
@@ -240,6 +252,10 @@ export class App {
         scope,
         resources,
         memory: this.memory,
+        knowledge:
+          o.scene === "group" && o.groupId != null
+            ? this.resolveKnowledge(o.groupId)
+            : undefined,
         visionModel: this.ai.hasModel("vision")
           ? this.ai.model("vision")
           : undefined,
@@ -602,6 +618,25 @@ export class App {
 
     // Config is validated on startup, but keep a safe fallback in case the object is mutated at runtime.
     return config.messages.at(-1)?.message;
+  }
+
+  /** Resolve the one knowledge base selected for this group, if any. */
+  private resolveKnowledge(groupId: number) {
+    const selected = this.config.sessions[String(groupId)]?.knowledge;
+    if (!selected || selected.enabled === false) return undefined;
+    const baseConfig = this.config.knowledge.bases[selected.base];
+    const base = this.knowledge.get(selected.base);
+    if (!baseConfig || !base) {
+      // Startup validation and registry loading make this unreachable unless the
+      // config object is mutated after construction.
+      throw new Error(`knowledge base "${selected.base}" is not available`);
+    }
+    return {
+      base,
+      description:
+        selected.toolDescription?.trim() || baseConfig.toolDescription,
+      maxResults: baseConfig.maxResults,
+    };
   }
 
   private async resolveGroupAuthority(
