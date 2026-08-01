@@ -1,5 +1,6 @@
 import {
   mkdirSync,
+  chmodSync,
   appendFileSync,
   readdirSync,
   readFileSync,
@@ -19,20 +20,39 @@ import type { ObsStore } from "./store.js";
 
 export class JsonlLog {
   private ready = false;
+  private lastErrorAt = 0;
   constructor(private readonly dir: string) {}
 
   append(e: ObsEvent): void {
     // run.delete is a control event; deleted run files are/have been unlinked, never re-created.
     if (e.type === "run.delete") return;
     if (!this.ready) {
-      mkdirSync(this.dir, { recursive: true });
-      this.ready = true;
+      try {
+        mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+        // mkdir's mode does not change an existing directory.
+        chmodSync(this.dir, 0o700);
+        this.ready = true;
+      } catch (error) {
+        this.reportError(error);
+        return;
+      }
     }
     try {
-      appendFileSync(`${this.dir}/${e.runId}.jsonl`, JSON.stringify(e) + "\n");
-    } catch {
-      /* ignore */
+      appendFileSync(`${this.dir}/${e.runId}.jsonl`, JSON.stringify(e) + "\n", {
+        encoding: "utf8",
+        mode: 0o600,
+      });
+    } catch (error) {
+      this.reportError(error);
     }
+  }
+
+  /** Keep observability failures non-fatal, but surface them without flooding stderr. */
+  private reportError(error: unknown): void {
+    const now = Date.now();
+    if (now - this.lastErrorAt < 60_000) return;
+    this.lastErrorAt = now;
+    console.error("[tairitsu] failed to persist observability event", error);
   }
 }
 

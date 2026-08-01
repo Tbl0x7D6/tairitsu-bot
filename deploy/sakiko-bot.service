@@ -1,0 +1,23 @@
+[Unit]
+Description=Sakiko Fraq bot
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/home/be/sakiko-bot
+Environment=NODE_ENV=production
+Environment=PATH=/home/be/.nvm/versions/node/v24.16.0/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/home/be/.nvm/versions/node/v24.16.0/bin/node /home/be/sakiko-bot/dist/index.js
+Restart=on-failure
+RestartSec=5
+KillSignal=SIGTERM
+TimeoutStopSec=30
+UMask=0077
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target

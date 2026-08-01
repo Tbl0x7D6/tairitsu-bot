@@ -22,6 +22,17 @@ pnpm dev              # Start with tsx watch; dashboard at http://localhost:9321
 pnpm build && pnpm start
 ```
 
+For the long-running production process on this host, install the checked-in user service and enable lingering once:
+
+```bash
+ln -s /home/be/sakiko-bot/deploy/sakiko-bot.service ~/.config/systemd/user/sakiko-bot.service
+systemctl --user daemon-reload
+systemctl --user enable --now sakiko-bot.service
+loginctl enable-linger "$USER"
+```
+
+Use `systemctl --user status sakiko-bot.service` for status and `journalctl --user -u sakiko-bot.service -f` for durable logs. The service uses `UMask=0077`; keep `config.json` and everything under `data/` private (`0600` files, `0700` directories).
+
 ## Configuration
 
 Create `config.json` at project root:
