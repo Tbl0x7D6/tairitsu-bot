@@ -31,16 +31,12 @@ afterEach(async () => {
 });
 
 describe("active memory item store", () => {
-  it("migrates to the single active item table and removes passive tables", async () => {
+  it("creates only the clean v2 memory item schema", async () => {
     const { service } = await openStore();
-    expect(await service.schemas.getStatus("tairitsu_memory")).toEqual([
+    expect(await service.schemas.getStatus("tairitsu_memory_v2")).toEqual([
       {
-        name: "tairitsu_memory",
-        applied: [
-          "001_initial",
-          "002_remove_legacy_import_state",
-          "003_active_memory_items",
-        ],
+        name: "tairitsu_memory_v2",
+        applied: ["001_active_memory_items"],
         pending: [],
       },
     ]);
