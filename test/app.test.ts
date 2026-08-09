@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Memory } from "../src/memory/index.js";
+import { MEMORY_MAINTENANCE_PROMPT } from "../src/prompt/memory.js";
 import {
   createBotHarness,
   createFixedModel,
@@ -231,10 +232,8 @@ describe("message trigger gates", () => {
     );
   });
 
-  it("observes a normal group message without running the agent", async () => {
-    const observe = vi
-      .spyOn(Memory.prototype, "onGroupMessage")
-      .mockImplementation(() => undefined);
+  it("does not create memory work for a non-triggering group message", async () => {
+    const enqueue = vi.spyOn(Memory.prototype, "enqueueMaintenance");
     const model = createFixedModel();
     const config = createTestConfig(model, { memoryEnabled: true });
     const { ctx, app } = await harness({ model, config });
@@ -243,13 +242,50 @@ describe("message trigger gates", () => {
       inseg.text("普通群聊消息"),
     ]);
 
-    await vi.waitFor(() => expect(observe).toHaveBeenCalledOnce());
+    await flushEventQueue();
     expect(app.memorySystem).toBeInstanceOf(Memory);
-    expect(observe).toHaveBeenCalledWith(
-      GROUP_ID,
-      expect.objectContaining({ senderId: MEMBER_ID, content: "普通群聊消息" }),
-    );
+    expect(enqueue).not.toHaveBeenCalled();
     expect(model.doStreamCalls).toHaveLength(0);
+  });
+
+  it("continues the same cached request shape for background memory maintenance", async () => {
+    const model = createFixedModel("normal draft");
+    const config = createTestConfig(model, { memoryEnabled: true });
+    const { ctx, obs } = await harness({ model, config });
+
+    await ctx.mock.receiveFriend({ userId: FRIEND_ID }, [
+      inseg.text("remember this conversation"),
+    ]);
+
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(2));
+    const [normal, maintenance] = model.doStreamCalls;
+    expect(maintenance?.tools).toEqual(normal?.tools);
+    expect(maintenance?.prompt.slice(0, normal?.prompt.length)).toEqual(
+      normal?.prompt,
+    );
+    expect(maintenance?.prompt.at(-2)).toMatchObject({ role: "assistant" });
+    expect(JSON.stringify(maintenance?.prompt.at(-2))).toContain(
+      "normal draft",
+    );
+    expect(maintenance?.prompt.at(-1)).toMatchObject({
+      role: "user",
+      content: [{ type: "text", text: MEMORY_MAINTENANCE_PROMPT }],
+    });
+
+    const sends = ctx.mock.apiCalls.filter(
+      (call) => call.endpoint === "send_private_message",
+    );
+    expect(sends).toHaveLength(1);
+    expect(JSON.stringify(sends[0])).toContain("normal draft");
+    const maintenanceEvent = obs
+      .listRuns()[0]
+      ?.events.find((event) => event.type === "memory.maintenance.finish");
+    expect(maintenanceEvent).toMatchObject({
+      type: "memory.maintenance.finish",
+      promptCacheHitTokens: 0,
+      promptCacheMissTokens: 1,
+      cacheHitRatio: 0,
+    });
   });
 
   it("ignores messages sent by the bot itself", async () => {

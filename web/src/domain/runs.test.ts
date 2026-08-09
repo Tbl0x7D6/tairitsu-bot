@@ -51,8 +51,25 @@ describe("run aggregation", () => {
         inputTokens: 10,
         outputTokens: 2,
       },
+      {
+        ...base,
+        seq: 6,
+        type: "llm.request",
+        agentPhase: "memory",
+        callIndex: 1,
+        model: "m",
+        messages: [],
+      },
+      {
+        ...base,
+        seq: 7,
+        type: "llm.text",
+        agentPhase: "memory",
+        step: 1,
+        delta: "maintenance",
+      },
     ];
-    const [step] = buildSteps(events);
+    const [step, maintenance] = buildSteps(events);
     expect(step.request?.model).toBe("m");
     expect(step.tools[0]?.result).toEqual({
       ok: true,
@@ -61,6 +78,11 @@ describe("run aggregation", () => {
     });
     expect(step.text.join("")).toBe("done");
     expect(step.usage).toEqual({ inputTokens: 10, outputTokens: 2 });
+    expect(maintenance).toMatchObject({
+      phase: "memory",
+      step: 1,
+      text: ["maintenance"],
+    });
   });
 
   it("builds live and completed tone views plus replies and memory", () => {
@@ -92,8 +114,22 @@ describe("run aggregation", () => {
         type: "memory.inject",
         senderId: 1,
         senderName: "Alice",
-        facts: [{ text: "fact", ts: 1 }],
-        observations: [],
+        sessionKey: "group:2",
+        sessionItems: [
+          {
+            id: 1,
+            ownerType: "session",
+            ownerKey: "group:2",
+            content: "fact",
+            sourceSessionKey: "group:2",
+            sourceMessageSeq: 1,
+            visibilitySessionKey: "*",
+            pinned: false,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+        people: [],
         section: "raw",
       },
     ];

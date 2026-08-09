@@ -9,17 +9,20 @@ import { RunScope } from "./sandbox/manager.js";
 import { buildTools } from "./tools/index.js";
 import type { QQContext, Scene } from "./tools/index.js";
 import { createMainAgent } from "./agent/main-agent.js";
-import { wrapLanguageModel } from "ai";
+import { wrapLanguageModel, type ModelMessage } from "ai";
 import {
   createObsMiddleware,
   isWrappableLanguageModel,
 } from "./obs/model-middleware.js";
 import { runAgent } from "./agent/runner.js";
+import type { MutableAgentPhase } from "./agent/phase.js";
 import {
   runTonePassAndSend,
   runTonePassAndForward,
 } from "./agent/tone-pass.js";
 import { buildSystemPrompt } from "./prompt/persona.js";
+import { MEMORY_MAINTENANCE_PROMPT } from "./prompt/memory.js";
+import { MEMORY_WRITE_TOOLS } from "./tools/memory.js";
 import { Memory } from "./memory/index.js";
 import { KnowledgeRegistry } from "./knowledge/index.js";
 import { buildTonePrompt } from "./prompt/tone.js";
@@ -112,11 +115,6 @@ export class App {
 
     const triggerMsg = createChatMessage(message);
     this.history.push(peerId, triggerMsg);
-
-    // Passive group-chat observation: accumulate every group message for memory.
-    if (scene === "group" && this.memory) {
-      this.memory.onGroupMessage(peerId, triggerMsg);
-    }
 
     if (
       !this.shouldTrigger({
@@ -247,11 +245,50 @@ export class App {
         groupId: o.groupId,
         botIsAdmin,
       };
+      const phase: MutableAgentPhase = { value: "normal" };
+      const recentPeople = this.recentPeople(
+        o.historySnapshot,
+        o.triggerMsg,
+        this.config.memory.maxPeople,
+      );
+      const allowedPersonIds = new Set(
+        recentPeople.map((person) => person.senderId),
+      );
+      let changedItems = 0;
       const tools = buildTools({
         qq,
         scope,
         resources,
         memory: this.memory,
+        allowedPersonIds,
+        triggerSeq: o.triggerMsg.seq,
+        executionGuard: (toolName) => {
+          const memoryTool = MEMORY_WRITE_TOOLS.has(toolName);
+          if (phase.value === "normal" && memoryTool) {
+            return {
+              allowed: false,
+              reason: "记忆写入只能在后台整理阶段执行",
+            };
+          }
+          if (phase.value === "memory" && !memoryTool) {
+            return {
+              allowed: false,
+              reason: "记忆整理阶段禁止调用非记忆工具",
+            };
+          }
+          return { allowed: true };
+        },
+        onToolDenied: (toolName, reason) =>
+          this.obs.emit({
+            type: "tool.denied",
+            runId,
+            agentPhase: phase.value,
+            toolName,
+            reason,
+          }),
+        onMemoryChanged: (count) => {
+          changedItems += count;
+        },
         knowledge:
           o.scene === "group" && o.groupId != null
             ? this.resolveKnowledge(o.groupId)
@@ -272,10 +309,9 @@ export class App {
           : undefined,
       });
       const memoryData = await this.memory?.buildSection(
-        o.senderId,
         o.peerId,
-        o.senderName,
         o.scene,
+        recentPeople,
       );
       const memorySection = memoryData?.section;
       if (memoryData) {
@@ -284,10 +320,9 @@ export class App {
           runId,
           senderId: o.senderId,
           senderName: o.senderName,
-          facts: memoryData.facts,
-          observations: memoryData.observations,
-          groupFacts: memoryData.groupFacts,
-          groupObservations: memoryData.groupObservations,
+          sessionKey: memoryData.sessionKey,
+          sessionItems: memoryData.sessionItems,
+          people: memoryData.people,
           section: memoryData.section,
         });
       }
@@ -309,7 +344,11 @@ export class App {
         this.config.obs.enabled && isWrappableLanguageModel(baseModel)
           ? wrapLanguageModel({
               model: baseModel,
-              middleware: createObsMiddleware(this.obs, runId),
+              middleware: createObsMiddleware(
+                this.obs,
+                runId,
+                () => phase.value,
+              ),
             })
           : baseModel;
       const agent = createMainAgent({
@@ -317,10 +356,19 @@ export class App {
         instructions,
         tools,
         maxSteps: this.config.agent.maxSteps,
+        maintenanceMaxSteps: this.config.memory.maintenanceMaxSteps,
+        getPhase: () => phase.value,
         thinking: this.config.thinking.agent,
       });
 
-      const result = await runAgent(agent, prompt, this.obs, runId);
+      const baseMessages: ModelMessage[] = [{ role: "user", content: prompt }];
+      const result = await runAgent(
+        agent,
+        { messages: baseMessages },
+        this.obs,
+        runId,
+        { phase: "normal", captureResponseMessages: true },
+      );
 
       let finalReply = result.reply;
       if (result.reply) {
@@ -335,9 +383,68 @@ export class App {
         steps: result.steps,
         usage: result.usage,
       });
-      // Memory observation: async, never blocks/throws; only record when run succeeded and has seq.
-      if (this.memory && o.triggerMsg.seq != null) {
-        void this.memory.observe(runId, o.triggerMsg.seq);
+      if (this.memory) {
+        phase.value = "memory";
+        const maintenanceMessages: ModelMessage[] = [
+          ...baseMessages,
+          ...result.responseMessages,
+          { role: "user", content: MEMORY_MAINTENANCE_PROMPT },
+        ];
+        void this.memory
+          .enqueueMaintenance(o.peerId, async () => {
+            const maintenanceStarted = Date.now();
+            this.obs.emit({
+              type: "memory.maintenance.start",
+              runId,
+              agentPhase: "memory",
+            });
+            try {
+              const maintenance = await runAgent(
+                agent,
+                { messages: maintenanceMessages },
+                this.obs,
+                runId,
+                { phase: "memory", discardTextOutput: true },
+              );
+              const hit =
+                maintenance.usage.promptCacheHitTokens ??
+                maintenance.usage.cacheReadTokens;
+              const miss =
+                maintenance.usage.promptCacheMissTokens ??
+                maintenance.usage.noCacheTokens;
+              this.obs.emit({
+                type: "memory.maintenance.finish",
+                runId,
+                agentPhase: "memory",
+                ok: true,
+                steps: maintenance.steps,
+                changedItems,
+                inputTokens: maintenance.usage.inputTokens,
+                outputTokens: maintenance.usage.outputTokens,
+                promptCacheHitTokens: hit,
+                promptCacheMissTokens: miss,
+                cacheHitRatio:
+                  hit !== undefined && miss !== undefined && hit + miss > 0
+                    ? hit / (hit + miss)
+                    : undefined,
+                durationMs: Date.now() - maintenanceStarted,
+              });
+            } catch (error) {
+              this.obs.emit({
+                type: "memory.maintenance.finish",
+                runId,
+                agentPhase: "memory",
+                ok: false,
+                steps: 0,
+                changedItems,
+                inputTokens: 0,
+                outputTokens: 0,
+                durationMs: Date.now() - maintenanceStarted,
+                error: (error as Error).message,
+              });
+            }
+          })
+          .catch(() => undefined);
       }
     } catch (e) {
       const err = e as Error;
@@ -363,6 +470,26 @@ export class App {
       o.triggerMsg.containerId = scope.currentId ?? undefined;
       scope.detach();
     }
+  }
+
+  /** Current sender first, then other recent-window people by last appearance. */
+  private recentPeople(
+    history: ChatMessage[],
+    trigger: ChatMessage,
+    limit: number,
+  ): { senderId: number; senderName: string }[] {
+    const people: { senderId: number; senderName: string }[] = [];
+    const seen = new Set<number>();
+    for (const message of [trigger, ...[...history].reverse()]) {
+      if (seen.has(message.senderId)) continue;
+      seen.add(message.senderId);
+      people.push({
+        senderId: message.senderId,
+        senderName: message.senderName,
+      });
+      if (people.length >= limit) break;
+    }
+    return people;
   }
 
   /**

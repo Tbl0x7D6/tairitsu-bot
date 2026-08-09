@@ -7,7 +7,8 @@
 
 export type Scene = "group" | "friend" | "temp";
 
-import type { MemoryFact } from "../memory/types.js";
+import type { InjectedPersonMemory, MemoryItem } from "../memory/types.js";
+import type { AgentPhase } from "../agent/phase.js";
 
 /** Serialized request message part (mirrors wire-level AI SDK model content, JSON-safe). */
 export type PromptPart =
@@ -32,6 +33,7 @@ interface Base {
   runId: string;
   ts: number;
   seq: number;
+  agentPhase?: AgentPhase;
 }
 
 export type ObsEvent =
@@ -51,7 +53,14 @@ export type ObsEvent =
       durationMs: number;
       reply?: string;
       steps?: number;
-      usage?: { inputTokens: number; outputTokens: number };
+      usage?: {
+        inputTokens: number;
+        outputTokens: number;
+        cacheReadTokens?: number;
+        noCacheTokens?: number;
+        promptCacheHitTokens?: number;
+        promptCacheMissTokens?: number;
+      };
     })
   | (Base & { type: "run.error"; message: string; stack?: string })
   | (Base & { type: "agent.step"; step: number; finishReason?: string })
@@ -62,6 +71,8 @@ export type ObsEvent =
       step: number;
       inputTokens: number;
       outputTokens: number;
+      cacheReadTokens?: number;
+      noCacheTokens?: number;
     })
   | (Base & {
       /** Actual request sent to the model per step (wire-level prompt), captured in model middleware. */
@@ -89,23 +100,39 @@ export type ObsEvent =
       durationMs: number;
     })
   | (Base & {
+      type: "tool.denied";
+      toolName: string;
+      reason: string;
+    })
+  | (Base & {
       type: "sandbox";
       action: "ensure" | "exec" | "detach" | "destroy";
       detail?: string;
     })
   | (Base & { type: "memory"; userId: string; detail: string })
   | (Base & {
-      /** Memory section injected into system prompt for this run (reflection facts + unreflected observations). */
+      /** Session memory followed by recent-window person memory. */
       type: "memory.inject";
       senderId: number;
       senderName: string;
-      facts: MemoryFact[];
-      observations: { ts: number; summary: string }[];
       section: string;
-      /** Peer-level group portrait facts (group scene only). */
-      groupFacts?: MemoryFact[];
-      /** Peer-level unreflected conversation observations (group scene only). */
-      groupObservations?: { ts: number; summary: string }[];
+      sessionKey?: string;
+      sessionItems: MemoryItem[];
+      people: InjectedPersonMemory[];
+    })
+  | (Base & { type: "memory.maintenance.start" })
+  | (Base & {
+      type: "memory.maintenance.finish";
+      ok: boolean;
+      steps: number;
+      changedItems: number;
+      inputTokens: number;
+      outputTokens: number;
+      promptCacheHitTokens?: number;
+      promptCacheMissTokens?: number;
+      cacheHitRatio?: number;
+      durationMs: number;
+      error?: string;
     })
   | (Base & {
       type: "audit";

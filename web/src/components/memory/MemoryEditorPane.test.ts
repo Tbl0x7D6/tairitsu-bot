@@ -3,11 +3,19 @@ import { describe, expect, it } from "vitest";
 import MemoryEditorPane from "./MemoryEditorPane.vue";
 
 describe("MemoryEditorPane", () => {
-  it("renders UTC-dated facts and exposes save/delete actions", async () => {
+  it("renders memory items and exposes save/delete actions", async () => {
     const wrapper = mount(MemoryEditorPane, {
       props: {
-        selection: { kind: "person", key: "123_456" },
-        draft: [{ id: 1, text: "喜欢 TypeScript", date: "2026-07-27" }],
+        selection: { ownerType: "person", ownerKey: "qq:456" },
+        draft: [
+          {
+            localId: 1,
+            id: 1,
+            content: "喜欢 TypeScript",
+            pinned: false,
+            visibilitySessionKey: "group:123",
+          },
+        ],
         loading: false,
         saving: false,
         dirty: true,
@@ -17,11 +25,11 @@ describe("MemoryEditorPane", () => {
       attachTo: document.body,
     });
 
-    expect(wrapper.text()).toContain("个人 123_456");
+    expect(wrapper.text()).toContain("个人 qq:456");
     expect(wrapper.text()).toContain("未保存");
     expect(
       (
-        wrapper.find('input[placeholder="一条记忆事实…"]')
+        wrapper.find('input[placeholder="一条记忆…"]')
           .element as HTMLInputElement
       ).value,
     ).toBe("喜欢 TypeScript");
@@ -34,7 +42,7 @@ describe("MemoryEditorPane", () => {
 
     const remove = wrapper
       .findAll("button")
-      .find((button) => button.text() === "删除整条");
+      .find((button) => button.text() === "删除整组");
     await remove?.trigger("click");
     expect(wrapper.emitted("delete")).toHaveLength(1);
     wrapper.unmount();

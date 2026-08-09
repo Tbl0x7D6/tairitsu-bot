@@ -6,14 +6,10 @@ import { HttpError } from "../../api/http.js";
 import MemoryPage from "./MemoryPage.vue";
 
 const api = vi.hoisted(() => ({
-  listReflections: vi.fn(),
-  listGroups: vi.fn(),
-  reflection: vi.fn(),
-  group: vi.fn(),
-  updateReflection: vi.fn(),
-  updateGroup: vi.fn(),
-  deleteReflection: vi.fn(),
-  deleteGroup: vi.fn(),
+  listOwners: vi.fn(),
+  owner: vi.fn(),
+  replaceOwner: vi.fn(),
+  deleteOwner: vi.fn(),
 }));
 
 vi.mock("../../api/memory.js", () => ({ createMemoryApi: () => api }));
@@ -44,27 +40,42 @@ const Harness = defineComponent({
 
 describe("MemoryPage", () => {
   beforeEach(() => {
-    api.listReflections.mockResolvedValue([
-      {
-        key: "100_200",
-        kind: "person",
-        scope: "per_session",
-        senderId: 200,
-        peerId: 100,
-        scene: "group",
-        updatedAt: Date.UTC(2026, 6, 27),
-        factCount: 1,
-      },
-    ]);
-    api.listGroups.mockResolvedValue([]);
-    api.reflection.mockResolvedValue({
-      facts: [{ text: "old fact", ts: Date.UTC(2026, 6, 20) }],
+    api.listOwners.mockImplementation((type: "person" | "session") =>
+      Promise.resolve(
+        type === "person"
+          ? [
+              {
+                ownerType: "person",
+                ownerKey: "qq:200",
+                personId: 200,
+                updatedAt: Date.UTC(2026, 6, 27),
+                itemCount: 1,
+              },
+            ]
+          : [],
+      ),
+    );
+    api.owner.mockResolvedValue({
+      items: [
+        {
+          id: 1,
+          ownerType: "person",
+          ownerKey: "qq:200",
+          content: "old fact",
+          sourceSessionKey: "group:100",
+          sourceSeq: 1,
+          visibilitySessionKey: "group:100",
+          pinned: false,
+          createdAt: Date.UTC(2026, 6, 20),
+          updatedAt: Date.UTC(2026, 6, 20),
+        },
+      ],
     });
-    api.updateReflection.mockResolvedValue({ ok: true });
-    api.deleteReflection.mockResolvedValue({ deleted: true });
+    api.replaceOwner.mockResolvedValue({ items: [] });
+    api.deleteOwner.mockResolvedValue({ deleted: true });
   });
 
-  it("confirms unsaved navigation, saves UTC facts and deletes an entry", async () => {
+  it("confirms unsaved navigation, saves items and deletes an owner", async () => {
     const wrapper = mount(Harness, {
       global: {
         stubs: {
@@ -78,7 +89,7 @@ describe("MemoryPage", () => {
 
     await wrapper.get('[role="button"]').trigger("click");
     await flushPromises();
-    const factInput = wrapper.get('input[placeholder="一条记忆事实…"]');
+    const factInput = wrapper.get('input[placeholder="一条记忆…"]');
     await factInput.setValue("new fact");
 
     const page = wrapper.findComponent(MemoryPage);
@@ -91,20 +102,25 @@ describe("MemoryPage", () => {
 
     await clickWrapperButton(wrapper, "保存");
     await flushPromises();
-    expect(api.updateReflection).toHaveBeenCalledWith("100_200", [
-      { text: "new fact", ts: Date.UTC(2026, 6, 20) },
+    expect(api.replaceOwner).toHaveBeenCalledWith("person", "qq:200", [
+      {
+        id: 1,
+        content: "new fact",
+        pinned: false,
+        visibilitySessionKey: "group:100",
+      },
     ]);
 
-    await clickWrapperButton(wrapper, "删除整条");
+    await clickWrapperButton(wrapper, "删除整组");
     await flushPromises();
     clickDocumentButton("删除");
     await flushPromises();
-    expect(api.deleteReflection).toHaveBeenCalledWith("100_200");
+    expect(api.deleteOwner).toHaveBeenCalledWith("person", "qq:200");
     wrapper.unmount();
   });
 
   it("renders the dedicated disabled state for memory HTTP 503", async () => {
-    api.listReflections.mockRejectedValue(
+    api.listOwners.mockRejectedValue(
       new HttpError("memory system not enabled", 503, {
         error: "memory system not enabled",
       }),

@@ -1,16 +1,14 @@
-import {
-  ToolLoopAgent,
-  stepCountIs,
-  type ToolSet,
-  type LanguageModel,
-} from "ai";
+import { ToolLoopAgent, type ToolSet, type LanguageModel } from "ai";
 import type { ThinkingPreset } from "../config.js";
+import type { AgentPhase } from "./phase.js";
 
 export interface MainAgentOptions {
   model: LanguageModel;
   instructions: string;
   tools: ToolSet;
   maxSteps: number;
+  maintenanceMaxSteps?: number;
+  getPhase?: () => AgentPhase;
   thinking?: ThinkingPreset;
 }
 
@@ -35,7 +33,11 @@ export function createMainAgent(
     model: o.model,
     instructions: o.instructions,
     tools: o.tools,
-    stopWhen: stepCountIs(o.maxSteps),
+    stopWhen: ({ steps }) =>
+      steps.length >=
+      (o.getPhase?.() === "memory"
+        ? (o.maintenanceMaxSteps ?? o.maxSteps)
+        : o.maxSteps),
     ...(providerOptions ? { providerOptions } : {}),
   });
 }

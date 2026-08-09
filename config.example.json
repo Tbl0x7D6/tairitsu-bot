@@ -44,7 +44,6 @@
       "agent": "deepseek/deepseek-v4-pro",
       "tone": "deepseek/deepseek-v4-pro",
       "audit": "deepseek/deepseek-v4-flash",
-      "memory": "deepseek/deepseek-v4-flash",
       "vision": "zhipu/glm-4v-flash"
     },
     "defaultModel": "agent"
@@ -103,22 +102,11 @@
   },
   "memory": {
     "enabled": true,
-    "scopeMode": "per_session",
-    "maxFactsPerUser": 30,
-    "observationModel": "memory",
-    "reflectionModel": "memory",
-    "reflectThreshold": 5,
-    "injectMaxObservations": 5,
-    "conversation": {
-      "enabled": true,
-      "charThreshold": 800,
-      "maxMessages": 30,
-      "maxBacklog": 100,
-      "model": "memory",
-      "reflectThreshold": 5,
-      "maxGroupFacts": 10,
-      "injectMax": 3
-    }
+    "maxPeople": 8,
+    "maxItemsPerPerson": 10,
+    "maxItemsPerSession": 20,
+    "maxInjectChars": 8000,
+    "maintenanceMaxSteps": 6
   },
   "security": { "auditEnabled": false },
   "sandbox": {

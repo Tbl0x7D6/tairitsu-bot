@@ -4,10 +4,12 @@ import type { Tool, ToolSet } from "ai";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { createChatMessage, mergeMessages } from "../src/preprocess/chat.js";
+import type { Memory } from "../src/memory/index.js";
 import { MessageResources } from "../src/preprocess/resources.js";
 import { RunScope, type ContainerManager } from "../src/sandbox/manager.js";
-import { buildTools } from "../src/tools/index.js";
+import { buildTools, guardToolExecutions } from "../src/tools/index.js";
 import { resolveDownloadUrl } from "../src/tools/download.js";
+import { MEMORY_WRITE_TOOLS } from "../src/tools/memory.js";
 import { createMessageTools } from "../src/tools/qq/message.js";
 import { createSystemTools } from "../src/tools/qq/system.js";
 import type { QQContext } from "../src/tools/types.js";
@@ -110,6 +112,110 @@ describe("QQ tool permissions", () => {
     });
     expect(create).not.toHaveBeenCalled();
     expect(attach).not.toHaveBeenCalled();
+  });
+});
+
+describe("phase execution guard", () => {
+  it("keeps provider-visible definitions stable while blocking execute", async () => {
+    const executeAllowed = vi.fn(async () => ({ ok: true }));
+    const executeDenied = vi.fn(async () => ({ ok: true }));
+    const tools: ToolSet = {
+      allowed: {
+        description: "allowed description",
+        inputSchema: z.object({ value: z.string() }),
+        execute: executeAllowed,
+      },
+      denied: {
+        description: "denied description",
+        inputSchema: z.object({ value: z.string() }),
+        execute: executeDenied,
+      },
+    };
+    const onDenied = vi.fn();
+    const guarded = guardToolExecutions(
+      tools,
+      (name) =>
+        name === "denied"
+          ? { allowed: false, reason: "wrong phase" }
+          : { allowed: true },
+      onDenied,
+    );
+
+    expect(Object.keys(guarded)).toEqual(Object.keys(tools));
+    expect(guarded.allowed?.description).toBe(tools.allowed?.description);
+    expect(guarded.allowed?.inputSchema).toBe(tools.allowed?.inputSchema);
+    expect(guarded.denied?.inputSchema).toBe(tools.denied?.inputSchema);
+
+    await expect(
+      execute(guarded, "allowed", { value: "yes" }),
+    ).resolves.toEqual({ ok: true });
+    await expect(execute(guarded, "denied", { value: "no" })).resolves.toEqual({
+      ok: false,
+      error: "wrong phase",
+    });
+    expect(executeAllowed).toHaveBeenCalledOnce();
+    expect(executeDenied).not.toHaveBeenCalled();
+    expect(onDenied).toHaveBeenCalledWith("denied", "wrong phase");
+  });
+
+  it("allows only the correct real tools in normal and memory phases", async () => {
+    const ctx = createMockContext({ selfId: SELF_ID });
+    const { scope } = fakeScope();
+    const editPerson = vi.fn().mockResolvedValue({ changed: 1, items: [] });
+    const memory = { editPerson } as unknown as Memory;
+    let phase: "normal" | "memory" = "normal";
+    const tools = buildTools({
+      qq: qqContext(ctx),
+      scope,
+      memory,
+      allowedPersonIds: new Set([MEMBER_ID]),
+      triggerSeq: 7,
+      executionGuard: (name) => {
+        const memoryTool = MEMORY_WRITE_TOOLS.has(name);
+        return phase === "normal"
+          ? { allowed: !memoryTool, reason: "normal phase" }
+          : { allowed: memoryTool, reason: "memory phase" };
+      },
+    });
+
+    expect(tools).toHaveProperty("edit_person_memory");
+    expect(tools).toHaveProperty("edit_session_memory");
+    await expect(
+      execute(tools, "edit_person_memory", {
+        personId: MEMBER_ID,
+        operations: [{ op: "add", content: "fact" }],
+      }),
+    ).resolves.toEqual({ ok: false, error: "normal phase" });
+    expect(editPerson).not.toHaveBeenCalled();
+
+    phase = "memory";
+    await expect(
+      execute(tools, "edit_person_memory", {
+        personId: MEMBER_ID,
+        operations: [{ op: "add", content: "fact" }],
+      }),
+    ).resolves.toMatchObject({ ok: true, changed: 1 });
+    expect(editPerson).toHaveBeenCalledWith({
+      personId: MEMBER_ID,
+      operations: [{ op: "add", content: "fact" }],
+      scene: "group",
+      peerId: GROUP_ID,
+      triggerSeq: 7,
+    });
+    await expect(
+      execute(tools, "edit_person_memory", {
+        personId: MEMBER_ID + 1,
+        operations: [{ op: "add", content: "outsider" }],
+      }),
+    ).resolves.toMatchObject({
+      ok: false,
+      error: "只能整理本轮最近上下文中出现过的人",
+    });
+    expect(editPerson).toHaveBeenCalledOnce();
+    await expect(execute(tools, "bash", { command: "pwd" })).resolves.toEqual({
+      ok: false,
+      error: "memory phase",
+    });
   });
 });
 

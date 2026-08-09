@@ -1,5 +1,5 @@
 import type { milky } from "@fraqjs/fraq";
-import type { MemoryFact } from "../memory/types.js";
+import type { InjectedPersonMemory, MemoryItem } from "../memory/types.js";
 
 type Seg = milky.IncomingSegment;
 
@@ -76,7 +76,7 @@ export function extractContent(segments: readonly Seg[]): string {
   return seq !== undefined ? `[引用 seq=${seq}] ${text}` : text;
 }
 
-// The XML below is project-owned memory/recall data, not Milky message rendering.
+// The XML below is project-owned memory data, not Milky message rendering.
 
 function esc(value: string): string {
   return value
@@ -98,121 +98,36 @@ function attrs(pairs: [string, string | number | undefined][]): string {
 
 /** Render project-specific long-term memory XML. */
 export function renderMemory(o: {
-  peerId?: number;
-  groupFacts?: readonly MemoryFact[];
-  groupObservations?: readonly { ts: number; summary: string }[];
-  senderId: number;
-  senderName: string;
-  facts: readonly MemoryFact[];
-  observations: readonly { ts: number; summary: string }[];
+  sessionKey?: string;
+  sessionItems: readonly MemoryItem[];
+  people: readonly InjectedPersonMemory[];
 }): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const hhmm = (ts: number) => {
-    const d = new Date(ts);
-    return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  };
-  const ymd = (ts: number) => new Date(ts).toISOString().slice(0, 10);
   const lines = ["<memory>"];
 
-  if (o.groupFacts && o.groupFacts.length > 0) {
-    lines.push(`  <group ${attrs([["id", o.peerId]])}>`);
-    for (const fact of o.groupFacts)
-      lines.push(`    <fact date="${ymd(fact.ts)}">${esc(fact.text)}</fact>`);
-    if (o.groupObservations && o.groupObservations.length > 0) {
-      lines.push("    <recent>");
-      for (const event of o.groupObservations)
-        lines.push(
-          `      <event at="${hhmm(event.ts)}">${esc(event.summary)}</event>`,
-        );
-      lines.push("    </recent>");
-    }
-    lines.push("  </group>");
+  if (o.sessionKey && o.sessionItems.length > 0) {
+    lines.push(`  <session ${attrs([["id", escAttr(o.sessionKey)]])}>`);
+    for (const item of o.sessionItems)
+      lines.push(`    <item id="${item.id}">${esc(item.content)}</item>`);
+    lines.push("  </session>");
   }
 
-  if (o.facts.length > 0 || o.observations.length > 0) {
-    lines.push(
-      `  <person ${attrs([
-        ["id", o.senderId],
-        ["name", escAttr(o.senderName)],
-      ])}>`,
-    );
-    for (const fact of o.facts)
-      lines.push(`    <fact date="${ymd(fact.ts)}">${esc(fact.text)}</fact>`);
-    if (o.observations.length > 0) {
-      lines.push("    <recent>");
-      for (const event of o.observations)
-        lines.push(
-          `      <event at="${hhmm(event.ts)}">${esc(event.summary)}</event>`,
-        );
-      lines.push("    </recent>");
+  if (o.people.some((person) => person.items.length > 0)) {
+    lines.push("  <people>");
+    for (const person of o.people) {
+      if (person.items.length === 0) continue;
+      lines.push(
+        `    <person ${attrs([
+          ["id", `qq:${person.senderId}`],
+          ["name", escAttr(person.senderName)],
+        ])}>`,
+      );
+      for (const item of person.items)
+        lines.push(`      <item id="${item.id}">${esc(item.content)}</item>`);
+      lines.push("    </person>");
     }
-    lines.push("  </person>");
+    lines.push("  </people>");
   }
 
   lines.push("</memory>");
-  return lines.join("\n");
-}
-
-export interface RecallTranscriptEntry {
-  k: "input" | "tool" | "reply";
-  text?: string;
-  name?: string;
-  input?: unknown;
-  result?: string;
-  ok?: boolean;
-  ms?: number;
-}
-
-function truncate(value: string, max: number): string {
-  return value.length > max ? `${value.slice(0, max)}…` : value;
-}
-
-/** Render project-specific recalled interaction XML. */
-export function renderRecall(o: {
-  seq: number;
-  ts: number;
-  senderId?: number;
-  senderName?: string;
-  summary: string;
-  transcript: readonly RecallTranscriptEntry[];
-}): string {
-  const d = new Date(o.ts);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const at = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const lines = [
-    `<recall ${attrs([
-      ["seq", o.seq],
-      ["at", at],
-      ["summary", escAttr(truncate(o.summary, 120))],
-    ])}>`,
-  ];
-
-  if (o.senderName != null) {
-    const from: string[] = [];
-    if (o.senderId !== undefined) from.push(`id="${o.senderId}"`);
-    from.push(`name="${escAttr(o.senderName)}"`);
-    lines.push(`  <from ${from.join(" ")}/>`);
-  }
-
-  lines.push("  <flow>");
-  for (const entry of o.transcript) {
-    if (entry.k === "input") {
-      lines.push(`    <input>${esc(truncate(entry.text ?? "", 800))}</input>`);
-    } else if (entry.k === "tool") {
-      const input = truncate(JSON.stringify(entry.input ?? ""), 300);
-      const result = truncate(entry.result ?? "", 800);
-      const attributes = attrs([
-        ["name", entry.name],
-        ["ok", entry.ok ? "true" : "false"],
-        ["ms", entry.ms],
-      ]);
-      lines.push(
-        `    <tool ${attributes}>参数：${esc(input)}；结果：${esc(result)}</tool>`,
-      );
-    } else {
-      lines.push(`    <reply>${esc(truncate(entry.text ?? "", 800))}</reply>`);
-    }
-  }
-  lines.push("  </flow>", "</recall>");
   return lines.join("\n");
 }

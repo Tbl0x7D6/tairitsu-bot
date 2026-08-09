@@ -12,8 +12,9 @@ import { createSendTools } from "./send.js";
 import { createDownloadFileTool } from "./download.js";
 import { createDescribeImageTool } from "./vision.js";
 import { MessageResources } from "../preprocess/resources.js";
-import { createRecallMemoryTool } from "./memory.js";
+import { createMemoryTools } from "./memory.js";
 import type { Memory } from "../memory/index.js";
+import type { ToolExecutionGuard } from "../agent/phase.js";
 import {
   createKnowledgeSearchTool,
   type KnowledgeToolOptions,
@@ -42,8 +43,16 @@ export interface BuildToolsOptions {
   scope: RunScope;
   /** Per-run official resource maps shared by fixed context and message tools. */
   resources?: MessageResources;
-  /** Memory system; when provided, recall_memory tool is mounted. */
+  /** Memory system; when provided, stable person/session edit tools are mounted. */
   memory?: Memory;
+  /** People present in the frozen recent prompt window. */
+  allowedPersonIds?: ReadonlySet<number>;
+  /** Trigger seq used as provenance for memory writes. */
+  triggerSeq?: number;
+  /** Runtime-only guard. It must not change the provider-visible tool definitions. */
+  executionGuard?: ToolExecutionGuard;
+  onToolDenied?: (toolName: string, reason: string) => void;
+  onMemoryChanged?: (count: number) => void;
   /** Group-selected knowledge base; when provided, search_knowledge is mounted. */
   knowledge?: KnowledgeToolOptions;
   /** DeepSeek-backed public web search; when provided, search_web is mounted. */
@@ -65,12 +74,17 @@ export function buildTools({
   scope,
   resources,
   memory,
+  allowedPersonIds,
+  triggerSeq,
+  executionGuard,
+  onToolDenied,
+  onMemoryChanged,
   knowledge,
   webSearch,
   visionModel,
 }: BuildToolsOptions): ToolSet {
   const messageResources = resources ?? new MessageResources();
-  return {
+  const tools: ToolSet = {
     ...createSandboxTools(scope),
     ...createSwitchContainerTool(scope),
     ...createSystemTools(qq),
@@ -78,11 +92,54 @@ export function buildTools({
     ...createSendTools(qq, scope),
     ...createDownloadFileTool(qq, scope, messageResources),
     ...(qq.botIsAdmin ? createGroupAdminTools(qq) : {}),
-    ...(memory ? createRecallMemoryTool(memory, qq) : {}),
+    ...(memory && triggerSeq !== undefined
+      ? createMemoryTools(
+          memory,
+          qq,
+          allowedPersonIds ?? new Set([qq.senderId]),
+          triggerSeq,
+          onMemoryChanged,
+        )
+      : {}),
     ...(knowledge ? createKnowledgeSearchTool(knowledge) : {}),
     ...(webSearch ? createWebSearchTool(webSearch) : {}),
     ...(visionModel
       ? createDescribeImageTool(messageResources, visionModel)
       : {}),
   };
+  return executionGuard
+    ? guardToolExecutions(tools, executionGuard, onToolDenied)
+    : tools;
+}
+
+/** Wrap execute only; names, order, descriptions and schemas remain unchanged. */
+export function guardToolExecutions(
+  tools: ToolSet,
+  guard: ToolExecutionGuard,
+  onDenied?: (toolName: string, reason: string) => void,
+): ToolSet {
+  const guarded: ToolSet = {};
+  for (const [name, definition] of Object.entries(tools)) {
+    const executable = definition as typeof definition & {
+      execute?: (...args: unknown[]) => unknown;
+    };
+    if (!executable.execute) {
+      guarded[name] = definition;
+      continue;
+    }
+    const execute = executable.execute;
+    guarded[name] = {
+      ...definition,
+      execute: async (...args: unknown[]) => {
+        const decision = guard(name);
+        if (!decision.allowed) {
+          const reason = decision.reason ?? "tool execution denied";
+          onDenied?.(name, reason);
+          return { ok: false, error: reason };
+        }
+        return execute(...args);
+      },
+    } as typeof definition;
+  }
+  return guarded;
 }

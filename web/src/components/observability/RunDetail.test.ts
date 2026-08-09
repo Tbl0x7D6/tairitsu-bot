@@ -24,8 +24,28 @@ const events: ObsEvent[] = [
     type: "memory.inject",
     senderId: 200,
     senderName: "Alice",
-    facts: [{ text: "likes Vue", ts: Date.UTC(2026, 6, 20) }],
-    observations: [],
+    sessionKey: "group:100",
+    sessionItems: [],
+    people: [
+      {
+        senderId: 200,
+        senderName: "Alice",
+        items: [
+          {
+            id: 1,
+            ownerType: "person",
+            ownerKey: "qq:200",
+            content: "likes Vue",
+            sourceSessionKey: "group:100",
+            sourceMessageSeq: 1,
+            visibilitySessionKey: "group:100",
+            pinned: false,
+            createdAt: Date.UTC(2026, 6, 20),
+            updatedAt: Date.UTC(2026, 6, 20),
+          },
+        ],
+      },
+    ],
     section: "memory source",
   },
   {

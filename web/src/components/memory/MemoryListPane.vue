@@ -16,41 +16,28 @@ import {
   NTime,
   NVirtualList,
 } from "naive-ui";
-import type { ReflectionEntry } from "../../api/contracts.js";
-
+import type { MemoryOwnerEntry } from "../../api/contracts.js";
 const props = defineProps<{
-  entries: ReflectionEntry[];
-  subtab: "person" | "group";
+  entries: MemoryOwnerEntry[];
+  subtab: "person" | "session";
   peopleCount: number;
-  groupCount: number;
+  sessionCount: number;
   query: string;
   loading: boolean;
   selectedToken: string | null;
 }>();
-
 const emit = defineEmits<{
   "update:query": [value: string];
-  changeSubtab: [value: "person" | "group"];
-  select: [entry: ReflectionEntry];
+  changeSubtab: [value: "person" | "session"];
+  select: [entry: MemoryOwnerEntry];
   refresh: [];
 }>();
-
 const items = computed(() =>
-  props.entries.map((entry) => ({ key: token(entry), entry })),
+  props.entries.map((entry) => ({
+    key: `${entry.ownerType}:${entry.ownerKey}`,
+    entry,
+  })),
 );
-
-function token(entry: ReflectionEntry) {
-  return entry.kind === "group"
-    ? `group:${entry.peerId}`
-    : `person:${entry.key}`;
-}
-
-function sceneLabel(entry: ReflectionEntry) {
-  if (entry.kind === "group") return `群 ${entry.peerId}`;
-  if (entry.scope === "global") return `跨场景 ${entry.senderId}`;
-  if (entry.scene === "friend") return `私聊 ${entry.peerId}`;
-  return `群 ${entry.peerId} · ${entry.senderId}`;
-}
 </script>
 
 <template>
@@ -62,11 +49,11 @@ function sceneLabel(entry: ReflectionEntry) {
         :value="subtab"
         style="flex: 1"
         @update:value="
-          emit('changeSubtab', String($event) as 'person' | 'group')
+          emit('changeSubtab', String($event) as 'person' | 'session')
         "
       >
         <NTab name="person">个人（{{ peopleCount }}）</NTab>
-        <NTab name="group">群聊（{{ groupCount }}）</NTab>
+        <NTab name="session">群聊（{{ sessionCount }}）</NTab>
       </NTabs>
       <NButton quaternary :loading="loading" @click="emit('refresh')"
         >刷新</NButton
@@ -74,12 +61,11 @@ function sceneLabel(entry: ReflectionEntry) {
     </NFlex>
     <NInput
       clearable
-      placeholder="过滤 QQ / 群号 / 存储键"
+      placeholder="过滤 QQ / 群号 / owner key"
       :value="query"
       style="margin: 12px; width: calc(100% - 24px)"
       @update:value="emit('update:query', $event)"
     />
-
     <NSpin v-if="loading && entries.length === 0" style="margin: auto" />
     <NEmpty
       v-else-if="entries.length === 0"
@@ -107,18 +93,20 @@ function sceneLabel(entry: ReflectionEntry) {
           @keydown.enter="emit('select', item.entry)"
         >
           <NThing>
-            <template #header>
-              <NEllipsis style="max-width: 210px">{{
-                sceneLabel(item.entry)
-              }}</NEllipsis>
-            </template>
-            <template #header-extra>
-              <NTag size="small">{{ item.entry.factCount }} 条</NTag>
-            </template>
+            <template #header
+              ><NEllipsis style="max-width: 210px">{{
+                item.entry.ownerType === "person"
+                  ? `个人 ${item.entry.personId}`
+                  : `群 ${item.entry.peerId}`
+              }}</NEllipsis></template
+            >
+            <template #header-extra
+              ><NTag size="small">{{ item.entry.itemCount }} 条</NTag></template
+            >
             <NFlex justify="space-between" :wrap="false">
-              <NEllipsis style="max-width: 190px">
-                <NText code>{{ item.entry.key }}</NText>
-              </NEllipsis>
+              <NEllipsis style="max-width: 190px"
+                ><NText code>{{ item.entry.ownerKey }}</NText></NEllipsis
+              >
               <NTime :time="item.entry.updatedAt" type="relative" />
             </NFlex>
           </NThing>

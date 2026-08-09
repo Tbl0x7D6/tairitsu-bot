@@ -81,76 +81,74 @@ describe.sequential("observability Hono plugin", () => {
     ).toBe(404);
   });
 
-  it("preserves person and group reflection CRUD with decoded route params", async () => {
-    const facts = [{ text: "likes tea", ts: 1_700_000_000_000 }];
+  it("serves person and session item CRUD with typed owner routes", async () => {
+    const items = [
+      {
+        id: 1,
+        ownerType: "person",
+        ownerKey: "qq:42",
+        content: "likes tea",
+        visibilitySessionKey: "*",
+        pinned: true,
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+      },
+    ];
     const memory = {
-      listReflections: vi.fn().mockResolvedValue([{ key: "friend 42" }]),
-      getReflection: vi.fn().mockResolvedValue({ facts }),
-      updateReflection: vi.fn().mockResolvedValue(true),
-      deleteReflection: vi.fn().mockResolvedValue(true),
-      listGroupReflections: vi.fn().mockResolvedValue([{ key: "30001" }]),
-      getGroupReflection: vi.fn().mockResolvedValue({ facts }),
-      updateGroupReflection: vi.fn().mockResolvedValue(true),
-      deleteGroupReflection: vi.fn().mockResolvedValue(true),
+      listOwners: vi.fn().mockResolvedValue([{ ownerKey: "qq:42" }]),
+      readOwner: vi.fn().mockResolvedValue(items),
+      replaceOwner: vi.fn().mockResolvedValue(undefined),
+      deleteOwner: vi.fn().mockResolvedValue(true),
     } as unknown as Memory;
     const { app } = await startObsHttp({ obs: new Obs(), memory });
 
-    expect((await jsonRequest(app, "/api/memory/reflections")).body).toEqual([
-      { key: "friend 42" },
-    ]);
-    const encodedKey = encodeURIComponent("friend 42");
     expect(
-      (await jsonRequest(app, `/api/memory/reflections/${encodedKey}`)).body,
-    ).toEqual({ facts });
-    expect(memory.getReflection).toHaveBeenCalledWith("friend 42");
+      (await jsonRequest(app, "/api/memory/owners?type=person")).body,
+    ).toEqual([{ ownerKey: "qq:42" }]);
+    const encodedKey = encodeURIComponent("qq:42");
+    expect(
+      (await jsonRequest(app, `/api/memory/owners/person/${encodedKey}`)).body,
+    ).toEqual({ items });
+    expect(memory.readOwner).toHaveBeenCalledWith("person", "qq:42");
 
-    const personPut = await putFacts(
+    const replacement = [{ content: "likes tea", pinned: true }];
+    const personPut = await putMemoryItems(
       app,
-      `/api/memory/reflections/${encodedKey}`,
-      facts,
+      `/api/memory/owners/person/${encodedKey}`,
+      replacement,
     );
     expect(await personPut.json()).toEqual({ ok: true });
-    expect(memory.updateReflection).toHaveBeenCalledWith("friend 42", facts);
+    expect(memory.replaceOwner).toHaveBeenCalledWith(
+      "person",
+      "qq:42",
+      replacement,
+    );
     expect(
       await (
-        await app.request(`/api/memory/reflections/${encodedKey}`, {
+        await app.request(`/api/memory/owners/person/${encodedKey}`, {
           method: "DELETE",
         })
       ).json(),
     ).toEqual({ deleted: true });
+    expect(memory.deleteOwner).toHaveBeenCalledWith("person", "qq:42");
 
-    expect((await jsonRequest(app, "/api/memory/groups")).body).toEqual([
-      { key: "30001" },
-    ]);
-    expect((await jsonRequest(app, "/api/memory/groups/30001")).body).toEqual({
-      facts,
-    });
-    const groupPut = await putFacts(app, "/api/memory/groups/30001", facts);
-    expect(await groupPut.json()).toEqual({ ok: true });
-    expect(memory.updateGroupReflection).toHaveBeenCalledWith(30001, facts);
     expect(
-      await (
-        await app.request("/api/memory/groups/30001", { method: "DELETE" })
-      ).json(),
-    ).toEqual({ deleted: true });
-    expect((await app.request("/api/memory/groups/not-a-number")).status).toBe(
-      400,
-    );
-
-    const invalidFacts = await app.request(
-      `/api/memory/reflections/${encodedKey}`,
+      (await app.request("/api/memory/owners/session/not-a-group")).status,
+    ).toBe(400);
+    const invalidItems = await app.request(
+      `/api/memory/owners/person/${encodedKey}`,
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ facts: [{ text: "missing timestamp" }] }),
+        body: JSON.stringify({ items: [{ pinned: true }] }),
       },
     );
-    expect(invalidFacts.status).toBe(400);
+    expect(invalidItems.status).toBe(400);
   });
 
   it("returns 503 when the memory system is disabled", async () => {
     const { app } = await startObsHttp({ obs: new Obs() });
-    const response = await app.request("/api/memory/reflections");
+    const response = await app.request("/api/memory/owners");
     expect(response.status).toBe(503);
     expect(await response.json()).toEqual({
       error: "memory system not enabled",
@@ -363,15 +361,15 @@ async function jsonRequest(
   return { status: response.status, body: await response.json() };
 }
 
-async function putFacts(
+async function putMemoryItems(
   app: HonoApp,
   path: string,
-  facts: { text: string; ts: number }[],
+  items: { content: string; pinned?: boolean }[],
 ): Promise<Response> {
   return await app.request(path, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ facts }),
+    body: JSON.stringify({ items }),
   });
 }
 

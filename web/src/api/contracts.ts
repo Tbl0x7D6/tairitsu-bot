@@ -5,14 +5,19 @@ import type {
   Scene,
   SerializedPromptMessage,
 } from "../../../src/obs/events.js";
-import type { MemoryFact, ReflectionEntry } from "../../../src/memory/types.js";
+import type {
+  MemoryItem,
+  MemoryOwnerEntry,
+  ReplaceMemoryItem,
+} from "../../../src/memory/types.js";
 
 export type {
-  MemoryFact,
+  MemoryItem,
+  MemoryOwnerEntry,
   ObsEvent,
   ObsRun,
   PromptPart,
-  ReflectionEntry,
+  ReplaceMemoryItem,
   Scene,
   SerializedPromptMessage,
 };
@@ -37,8 +42,8 @@ export interface Snapshot {
   seq: number;
 }
 
-export interface ReflectionFacts {
-  facts: MemoryFact[];
+export interface MemoryItems {
+  items: MemoryItem[];
 }
 
 export interface DeleteRunResponse {

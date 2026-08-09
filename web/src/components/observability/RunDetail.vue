@@ -24,7 +24,7 @@ import {
   NTime,
   type DataTableColumns,
 } from "naive-ui";
-import type { MemoryFact, ObsEvent } from "../../api/contracts.js";
+import type { MemoryItem, ObsEvent } from "../../api/contracts.js";
 import {
   buildForward,
   buildMemory,
@@ -92,12 +92,8 @@ const eventColumns: DataTableColumns<ObsEvent> = [
   },
 ];
 
-function ymd(timestamp: number) {
-  return new Date(timestamp).toISOString().slice(0, 10);
-}
-
-function factsPresent(facts: MemoryFact[] | undefined) {
-  return Boolean(facts?.length);
+function itemsPresent(items: MemoryItem[] | undefined) {
+  return Boolean(items?.length);
 }
 </script>
 
@@ -154,52 +150,34 @@ function factsPresent(facts: MemoryFact[] | undefined) {
                 <NDescriptionsItem label="用户">{{
                   memory.senderName
                 }}</NDescriptionsItem>
-                <NDescriptionsItem label="个人事实">{{
-                  memory.facts.length
+                <NDescriptionsItem label="Session 记忆">{{
+                  memory.sessionItems.length
                 }}</NDescriptionsItem>
-                <NDescriptionsItem label="个人观察">{{
-                  memory.observations.length
-                }}</NDescriptionsItem>
-                <NDescriptionsItem label="群事实">{{
-                  memory.groupFacts?.length ?? 0
+                <NDescriptionsItem label="人物数">{{
+                  memory.people.length
                 }}</NDescriptionsItem>
               </NDescriptions>
 
-              <NList v-if="factsPresent(memory.facts)" bordered>
-                <template #header>个人事实</template>
-                <NListItem v-for="(fact, index) in memory.facts" :key="index">
-                  <NText depth="3">{{ ymd(fact.ts) }}</NText>
-                  <NText class="pre-wrap"> {{ fact.text }}</NText>
+              <NList v-if="itemsPresent(memory.sessionItems)" bordered>
+                <template #header
+                  >{{ memory.sessionKey }} · Session 记忆</template
+                >
+                <NListItem v-for="item in memory.sessionItems" :key="item.id">
+                  <NText depth="3">#{{ item.id }}</NText>
+                  <NText class="pre-wrap"> {{ item.content }}</NText>
                 </NListItem>
               </NList>
-              <NList v-if="memory.observations.length" bordered>
-                <template #header>尚未反思的个人观察</template>
-                <NListItem
-                  v-for="(item, index) in memory.observations"
-                  :key="index"
+              <NList
+                v-for="person in memory.people"
+                :key="person.senderId"
+                bordered
+              >
+                <template #header
+                  >{{ person.senderName }}（{{ person.senderId }}）</template
                 >
-                  <NText depth="3">{{ ymd(item.ts) }}</NText>
-                  <NText class="pre-wrap"> {{ item.summary }}</NText>
-                </NListItem>
-              </NList>
-              <NList v-if="factsPresent(memory.groupFacts)" bordered>
-                <template #header>群画像事实</template>
-                <NListItem
-                  v-for="(fact, index) in memory.groupFacts"
-                  :key="index"
-                >
-                  <NText depth="3">{{ ymd(fact.ts) }}</NText>
-                  <NText class="pre-wrap"> {{ fact.text }}</NText>
-                </NListItem>
-              </NList>
-              <NList v-if="memory.groupObservations?.length" bordered>
-                <template #header>尚未反思的群观察</template>
-                <NListItem
-                  v-for="(item, index) in memory.groupObservations"
-                  :key="index"
-                >
-                  <NText depth="3">{{ ymd(item.ts) }}</NText>
-                  <NText class="pre-wrap"> {{ item.summary }}</NText>
+                <NListItem v-for="item in person.items" :key="item.id">
+                  <NText depth="3">#{{ item.id }}</NText>
+                  <NText class="pre-wrap"> {{ item.content }}</NText>
                 </NListItem>
               </NList>
               <NButton
@@ -217,7 +195,7 @@ function factsPresent(facts: MemoryFact[] | undefined) {
         <template v-else-if="node.kind === 'step'">
           <NDescriptions bordered :column="3" size="small">
             <NDescriptionsItem label="Step">{{
-              node.step.step
+              `${node.step.phase === "memory" ? "记忆整理" : "回答"} ${node.step.step}`
             }}</NDescriptionsItem>
             <NDescriptionsItem label="模型">
               {{

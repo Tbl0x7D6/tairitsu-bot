@@ -1,69 +1,52 @@
 import type {
-  MemoryFact,
-  ReflectionEntry,
-  ReflectionFacts,
+  MemoryItems,
+  MemoryOwnerEntry,
+  ReplaceMemoryItem,
 } from "./contracts.js";
 import { requestJson } from "./http.js";
 
 export function createMemoryApi(fetcher: typeof fetch = globalThis.fetch) {
+  const ownerUrl = (ownerType: "person" | "session", ownerKey: string) =>
+    `/api/memory/owners/${ownerType}/${encodeURIComponent(ownerKey)}`;
   return {
-    listReflections(signal?: AbortSignal) {
-      return requestJson<ReflectionEntry[]>(
+    listOwners(ownerType?: "person" | "session", signal?: AbortSignal) {
+      const query = ownerType ? `?type=${ownerType}` : "";
+      return requestJson<MemoryOwnerEntry[]>(
         fetcher,
-        "/api/memory/reflections",
+        `/api/memory/owners${query}`,
         { signal },
       );
     },
-    listGroups(signal?: AbortSignal) {
-      return requestJson<ReflectionEntry[]>(fetcher, "/api/memory/groups", {
+    owner(
+      ownerType: "person" | "session",
+      ownerKey: string,
+      signal?: AbortSignal,
+    ) {
+      return requestJson<MemoryItems>(fetcher, ownerUrl(ownerType, ownerKey), {
         signal,
       });
     },
-    reflection(key: string, signal?: AbortSignal) {
-      return requestJson<ReflectionFacts>(
+    replaceOwner(
+      ownerType: "person" | "session",
+      ownerKey: string,
+      items: ReplaceMemoryItem[],
+    ) {
+      return requestJson<{ ok: boolean }>(
         fetcher,
-        `/api/memory/reflections/${encodeURIComponent(key)}`,
-        { signal },
+        ownerUrl(ownerType, ownerKey),
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ items }),
+        },
       );
     },
-    group(peerId: number, signal?: AbortSignal) {
-      return requestJson<ReflectionFacts>(
-        fetcher,
-        `/api/memory/groups/${peerId}`,
-        { signal },
-      );
-    },
-    updateReflection(key: string, facts: MemoryFact[]) {
-      return replaceFacts(
-        fetcher,
-        `/api/memory/reflections/${encodeURIComponent(key)}`,
-        facts,
-      );
-    },
-    updateGroup(peerId: number, facts: MemoryFact[]) {
-      return replaceFacts(fetcher, `/api/memory/groups/${peerId}`, facts);
-    },
-    deleteReflection(key: string) {
+    deleteOwner(ownerType: "person" | "session", ownerKey: string) {
       return requestJson<{ deleted: boolean }>(
         fetcher,
-        `/api/memory/reflections/${encodeURIComponent(key)}`,
-        { method: "DELETE" },
-      );
-    },
-    deleteGroup(peerId: number) {
-      return requestJson<{ deleted: boolean }>(
-        fetcher,
-        `/api/memory/groups/${peerId}`,
+        ownerUrl(ownerType, ownerKey),
         { method: "DELETE" },
       );
     },
   };
-}
-
-function replaceFacts(fetcher: typeof fetch, url: string, facts: MemoryFact[]) {
-  return requestJson<{ ok: boolean }>(fetcher, url, {
-    method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ facts }),
-  });
 }

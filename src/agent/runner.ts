@@ -1,36 +1,75 @@
-import type { TextStreamPart, ToolSet } from "ai";
+import type {
+  ModelMessage,
+  ProviderMetadata,
+  TextStreamPart,
+  ToolSet,
+} from "ai";
+import type { AgentPhase } from "./phase.js";
 import type { Obs } from "../obs/index.js";
 
-/** Minimal structural dependency: anything that can `.stream({prompt})` to produce a fullStream (ToolLoopAgent satisfies this). */
-export interface AgentLike {
-  stream(opts: { prompt: string }): Promise<{
-    fullStream: AsyncIterable<TextStreamPart<ToolSet>>;
+interface AgentStreamResult {
+  fullStream: AsyncIterable<TextStreamPart<ToolSet>>;
+  responseMessages: PromiseLike<ModelMessage[]>;
+  usage: PromiseLike<{
+    inputTokens?: number;
+    outputTokens?: number;
+    inputTokenDetails?: {
+      cacheReadTokens?: number;
+      noCacheTokens?: number;
+    };
   }>;
+  providerMetadata: PromiseLike<ProviderMetadata | undefined>;
+}
+
+export interface AgentLike {
+  stream(
+    opts: { prompt: string } | { messages: ModelMessage[] },
+  ): PromiseLike<AgentStreamResult>;
+}
+
+export interface RunUsage {
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens?: number;
+  noCacheTokens?: number;
+  promptCacheHitTokens?: number;
+  promptCacheMissTokens?: number;
 }
 
 export interface RunResult {
   reply: string;
   steps: number;
-  usage: { inputTokens: number; outputTokens: number };
+  usage: RunUsage;
+  responseMessages: ModelMessage[];
 }
 
-/**
- * Run one Agent, translating AI SDK's fullStream into observable events at a single point
- * (replaces the old scattered manual span wrapping). Returns final reply + step count + token usage.
- */
+export type RunAgentInput =
+  | { prompt: string; messages?: never }
+  | { messages: ModelMessage[]; prompt?: never };
+
+export interface RunAgentOptions {
+  phase?: AgentPhase;
+  captureResponseMessages?: boolean;
+  discardTextOutput?: boolean;
+}
+
+/** Run one agent call and retain the SDK-native messages needed for a cached continuation. */
 export async function runAgent(
   agent: AgentLike,
-  prompt: string,
+  input: RunAgentInput,
   obs: Obs,
   runId: string,
+  options: RunAgentOptions = {},
 ): Promise<RunResult> {
-  const { fullStream } = await agent.stream({ prompt });
+  const result = await agent.stream(
+    input.messages ? { messages: input.messages } : { prompt: input.prompt },
+  );
+  const { fullStream } = result;
+  const phase = options.phase ?? "normal";
 
   let step = 0;
   let stepText = "";
   let reply = "";
-  let inputTokens = 0;
-  let outputTokens = 0;
   const callStart = new Map<string, number>();
 
   for await (const part of fullStream) {
@@ -38,20 +77,33 @@ export async function runAgent(
       case "start-step":
         step += 1;
         stepText = "";
-        obs.emit({ type: "agent.step", runId, step });
+        obs.emit({ type: "agent.step", runId, agentPhase: phase, step });
         break;
       case "reasoning-delta":
-        obs.emit({ type: "llm.reasoning", runId, step, delta: part.text });
+        obs.emit({
+          type: "llm.reasoning",
+          runId,
+          agentPhase: phase,
+          step,
+          delta: part.text,
+        });
         break;
       case "text-delta":
         stepText += part.text;
-        obs.emit({ type: "llm.text", runId, step, delta: part.text });
+        obs.emit({
+          type: "llm.text",
+          runId,
+          agentPhase: phase,
+          step,
+          delta: part.text,
+        });
         break;
       case "tool-call":
         callStart.set(part.toolCallId, Date.now());
         obs.emit({
           type: "tool.call",
           runId,
+          agentPhase: phase,
           step,
           toolName: part.toolName,
           callId: part.toolCallId,
@@ -62,6 +114,7 @@ export async function runAgent(
         obs.emit({
           type: "tool.result",
           runId,
+          agentPhase: phase,
           step,
           toolName: part.toolName,
           callId: part.toolCallId,
@@ -75,6 +128,7 @@ export async function runAgent(
         obs.emit({
           type: "tool.result",
           runId,
+          agentPhase: phase,
           step,
           toolName: part.toolName,
           callId: part.toolCallId,
@@ -85,14 +139,17 @@ export async function runAgent(
         });
         break;
       case "finish-step":
-        inputTokens += part.usage?.inputTokens ?? 0;
-        outputTokens += part.usage?.outputTokens ?? 0;
         obs.emit({
           type: "llm.usage",
           runId,
+          agentPhase: phase,
           step,
           inputTokens: part.usage?.inputTokens ?? 0,
           outputTokens: part.usage?.outputTokens ?? 0,
+          cacheReadTokens:
+            part.usage?.inputTokenDetails?.cacheReadTokens ?? undefined,
+          noCacheTokens:
+            part.usage?.inputTokenDetails?.noCacheTokens ?? undefined,
         });
         if (stepText.trim()) reply = stepText.trim();
         break;
@@ -101,5 +158,32 @@ export async function runAgent(
     }
   }
 
-  return { reply, steps: step, usage: { inputTokens, outputTokens } };
+  const [totalUsage, providerMetadata, responseMessages] = await Promise.all([
+    Promise.resolve(result.usage),
+    Promise.resolve(result.providerMetadata),
+    options.captureResponseMessages
+      ? Promise.resolve(result.responseMessages)
+      : Promise.resolve([] as ModelMessage[]),
+  ]);
+  const deepseek = providerMetadata?.deepseek as
+    | {
+        promptCacheHitTokens?: number;
+        promptCacheMissTokens?: number;
+      }
+    | undefined;
+  const usage: RunUsage = {
+    inputTokens: totalUsage.inputTokens ?? 0,
+    outputTokens: totalUsage.outputTokens ?? 0,
+    cacheReadTokens: totalUsage.inputTokenDetails?.cacheReadTokens,
+    noCacheTokens: totalUsage.inputTokenDetails?.noCacheTokens,
+    promptCacheHitTokens: deepseek?.promptCacheHitTokens,
+    promptCacheMissTokens: deepseek?.promptCacheMissTokens,
+  };
+
+  return {
+    reply: options.discardTextOutput ? "" : reply,
+    steps: step,
+    usage,
+    responseMessages,
+  };
 }

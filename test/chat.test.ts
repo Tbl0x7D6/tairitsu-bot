@@ -158,21 +158,40 @@ describe("official plugin-ai message rendering", () => {
       senderId: MEMBER_ID,
       webSearchEnabled: true,
     });
+    const item = (
+      id: number,
+      ownerType: "person" | "session",
+      content: string,
+    ) => ({
+      id,
+      ownerType,
+      ownerKey:
+        ownerType === "person" ? `qq:${MEMBER_ID}` : `group:${GROUP_ID}`,
+      content,
+      visibilitySessionKey: `group:${GROUP_ID}`,
+      pinned: false,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+    });
     const memory = renderMemory({
-      peerId: GROUP_ID,
-      groupFacts: [{ text: "group fact", ts: 1_700_000_000_000 }],
-      senderId: MEMBER_ID,
-      senderName: "member",
-      facts: [{ text: "person fact", ts: 1_700_000_000_000 }],
-      observations: [],
+      sessionKey: `group:${GROUP_ID}`,
+      sessionItems: [item(1, "session", "group fact")],
+      people: [
+        {
+          senderId: MEMBER_ID,
+          senderName: "member",
+          items: [item(2, "person", "person fact")],
+        },
+      ],
     });
 
     expect(system).toContain(`[你自己的 QQ 号: ${SELF_ID}]`);
     expect(system).toContain("sender_id 等于下方“你自己的 QQ 号”时就是你自己");
     expect(system).toContain("先调用 search_web 找到候选页面和链接");
     expect(system).toContain("obscura fetch <url> --dump markdown");
-    expect(memory).toContain(`<group id="${GROUP_ID}">`);
-    expect(memory).toContain(`<person id="${MEMBER_ID}" name="member">`);
+    expect(memory).toContain(`<session id="group:${GROUP_ID}">`);
+    expect(memory).toContain(`<person id="qq:${MEMBER_ID}" name="member">`);
+    expect(memory.indexOf("<session")).toBeLessThan(memory.indexOf("<people>"));
     expect(MAX_FORWARD_DEPTH).toBe(0);
   });
 });

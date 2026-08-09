@@ -5,16 +5,13 @@ import { createMockContext } from "@fraqjs/plugin-mock";
 import { sql } from "kysely";
 import { afterEach, describe, expect, it } from "vitest";
 import { MemorySchemaPlugin } from "../src/memory/plugin.js";
+import { buildMemorySection } from "../src/memory/inject.js";
 import { MemoryStore } from "../src/memory/store.js";
-import type {
-  MemoryObservation,
-  MemoryReflection,
-} from "../src/memory/types.js";
 import { createFixedModel, createTestConfig } from "./fixtures.js";
 
 const contexts: MockContext[] = [];
 
-async function openStore(scopeMode: "per_session" | "global" = "per_session") {
+async function openStore(maxItemsPerPerson = 10) {
   const ctx = createMockContext();
   contexts.push(ctx);
   ctx.install(KyselyPlugin, {
@@ -25,149 +22,228 @@ async function openStore(scopeMode: "per_session" | "global" = "per_session") {
   await ctx.start();
   const service = ctx.resolve(KyselyService);
   const config = createTestConfig(createFixedModel()).memory;
-  config.scopeMode = scopeMode;
-  return {
-    ctx,
-    service,
-    store: new MemoryStore(service.db, config),
-  };
-}
-
-function observation(
-  peerId: number,
-  seq: number,
-  overrides: Partial<MemoryObservation> = {},
-): MemoryObservation {
-  return {
-    runId: `run-${peerId}-${seq}`,
-    peerId,
-    seq,
-    senderId: 42,
-    senderName: "sender",
-    scene: "group",
-    ts: 1_700_000_000_000 + seq,
-    summary: `summary ${seq}`,
-    reflected: false,
-    transcript: [{ k: "input", text: `input ${seq}` }],
-    ...overrides,
-  };
+  config.maxItemsPerPerson = maxItemsPerPerson;
+  return { config, service, store: new MemoryStore(service.db, config) };
 }
 
 afterEach(async () => {
   await Promise.all(contexts.splice(0).map((ctx) => ctx.stop()));
 });
 
-describe("memory schema and SQL access", () => {
-  it("applies the append-only schema migration and required indexes", async () => {
+describe("active memory item store", () => {
+  it("migrates to the single active item table and removes passive tables", async () => {
     const { service } = await openStore();
-
     expect(await service.schemas.getStatus("tairitsu_memory")).toEqual([
       {
         name: "tairitsu_memory",
-        applied: ["001_initial", "002_remove_legacy_import_state"],
+        applied: [
+          "001_initial",
+          "002_remove_legacy_import_state",
+          "003_active_memory_items",
+        ],
         pending: [],
       },
     ]);
+    const tables = await sql<{ name: string }>`
+      select name from sqlite_master
+      where type = 'table' and name like 'memory_%'
+      order by name
+    `.execute(service.db);
+    expect(tables.rows.map((row) => row.name)).toEqual(["memory_items"]);
     const indexes = await sql<{ name: string }>`
       select name from sqlite_master
-      where type = 'index' and name like 'memory_%_idx'
+      where type = 'index' and name like 'memory_items_%_idx'
       order by name
     `.execute(service.db);
     expect(indexes.rows.map((row) => row.name)).toEqual([
-      "memory_conversation_peer_reflected_ts_idx",
-      "memory_group_updated_idx",
-      "memory_interaction_peer_ts_idx",
-      "memory_interaction_sender_scope_idx",
-      "memory_person_sender_scope_idx",
-      "memory_person_updated_idx",
+      "memory_items_owner_updated_idx",
+      "memory_items_source_idx",
     ]);
-    const removedTables = await sql<{ name: string }>`
-      select name from sqlite_master
-      where type = 'table' and name = 'memory_legacy_imports'
-    `.execute(service.db);
-    expect(removedTables.rows).toEqual([]);
   });
 
-  it("upserts stable keys and performs scoped, ordered SQL queries", async () => {
+  it("patches independent items transactionally and suppresses exact duplicates", async () => {
     const { store } = await openStore();
-    await Promise.all([
-      store.writeObservation(observation(100, 1)),
-      store.writeObservation(observation(100, 2)),
-      store.writeObservation(observation(200, 3)),
-    ]);
-    await store.writeObservation(
-      observation(100, 2, { summary: "updated summary" }),
+    const context = {
+      sourceSessionKey: "group:100",
+      sourceMessageSeq: 7,
+      visibilitySessionKey: "group:100",
+    };
+    const added = await store.patchOwner(
+      "person",
+      "qq:42",
+      [
+        { op: "add", content: "喜欢简单架构" },
+        { op: "add", content: "喜欢简单架构" },
+      ],
+      context,
     );
+    expect(added.changed).toBe(1);
+    expect(added.items).toEqual([
+      expect.objectContaining({
+        id: expect.any(Number),
+        content: "喜欢简单架构",
+        sourceSessionKey: "group:100",
+        sourceMessageSeq: 7,
+        visibilitySessionKey: "group:100",
+      }),
+    ]);
 
-    expect(await store.unreflected(42, 100, 10)).toEqual([
-      expect.objectContaining({ seq: 2, summary: "updated summary" }),
-      expect.objectContaining({ seq: 1 }),
-    ]);
-    expect(await store.allInScope(42, 100)).toEqual([
-      expect.objectContaining({ seq: 1 }),
-      expect.objectContaining({ seq: 2 }),
-    ]);
-    expect(await store.allInScope(42, 200)).toEqual([
-      expect.objectContaining({ seq: 3 }),
-    ]);
+    const id = added.items[0].id;
+    const updated = await store.patchOwner(
+      "person",
+      "qq:42",
+      [{ op: "update", id, content: "喜欢简单且可维护的架构" }],
+      context,
+    );
+    expect(updated.items[0].content).toBe("喜欢简单且可维护的架构");
+    const deleted = await store.patchOwner(
+      "person",
+      "qq:42",
+      [{ op: "delete", id }],
+      context,
+    );
+    expect(deleted.items).toEqual([]);
   });
 
-  it("commits reflection replacement and consumed flags atomically under concurrent writes", async () => {
+  it("filters person items by visibility and groups owners for the dashboard", async () => {
     const { store } = await openStore();
-    await store.writeObservation(observation(100, 1));
-    await store.writeObservation(observation(100, 2));
-    const reflection: MemoryReflection = {
-      senderId: 42,
-      updatedAt: 1_700_000_100_000,
-      facts: [{ text: "likes databases", ts: 1_700_000_000_001 }],
-      basedOn: ["100:1", "100:2"],
-      version: 1,
-    };
+    await store.patchOwner(
+      "person",
+      "qq:42",
+      [{ op: "add", content: "group A only" }],
+      {
+        sourceSessionKey: "group:100",
+        sourceMessageSeq: 1,
+        visibilitySessionKey: "group:100",
+      },
+    );
+    await store.replaceOwner("session", "group:100", [
+      { content: "shared project", pinned: true },
+    ]);
 
-    await Promise.all([
-      store.writeReflectionAndMark(reflection, 100, [
-        { peerId: 100, seq: 1 },
-        { peerId: 100, seq: 2 },
+    const visible = await store.readPeople(["qq:42"], "group:100", 10);
+    expect(visible.get("qq:42")?.map((item) => item.content)).toEqual([
+      "group A only",
+    ]);
+    const hidden = await store.readPeople(["qq:42"], "group:200", 10);
+    expect(hidden.get("qq:42")).toBeUndefined();
+    expect(await store.listOwners()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          ownerType: "person",
+          ownerKey: "qq:42",
+          personId: 42,
+          itemCount: 1,
+        }),
+        expect.objectContaining({
+          ownerType: "session",
+          ownerKey: "group:100",
+          peerId: 100,
+          itemCount: 1,
+        }),
       ]),
-      store.writeObservation(observation(100, 3)),
-      store.writeReflectionFacts("missing-key", []),
-    ]);
-
-    expect(await store.readReflection(42, 100)).toEqual(reflection);
-    expect(await store.unreflectedCount(42, 100)).toBe(1);
-    expect(await store.unreflected(42, 100, 10)).toEqual([
-      expect.objectContaining({ seq: 3, reflected: false }),
-    ]);
+    );
   });
 
-  it("rolls back both reflection and batch flags when a transaction update fails", async () => {
-    const { service, store } = await openStore();
-    await store.writeObservation(observation(100, 1));
-    await store.writeObservation(observation(100, 2));
-    await sql`
-      create trigger memory_test_fail_reflect
-      before update of reflected on memory_interaction_observations
-      when new.seq = 2
-      begin
-        select raise(abort, 'forced transaction failure');
-      end
-    `.execute(service.db);
-    const reflection: MemoryReflection = {
-      senderId: 42,
-      updatedAt: 1_700_000_100_000,
-      facts: [{ text: "must roll back", ts: 1_700_000_000_001 }],
-      basedOn: ["100:1", "100:2"],
-      version: 1,
+  it("injects group memory before only the selected recent people", async () => {
+    const { config, store } = await openStore();
+    config.maxPeople = 1;
+    await store.replaceOwner("session", "group:100", [
+      { content: "group agreement" },
+    ]);
+    await store.replaceOwner("person", "qq:42", [
+      { content: "Alice preference" },
+    ]);
+    await store.replaceOwner("person", "qq:99", [
+      { content: "Bob preference" },
+    ]);
+
+    const result = await buildMemorySection({
+      peerId: 100,
+      scene: "group",
+      people: [
+        { senderId: 42, senderName: "Alice" },
+        { senderId: 99, senderName: "Bob" },
+      ],
+      store,
+      config,
+    });
+
+    expect(result?.people.map((person) => person.senderId)).toEqual([42]);
+    expect(result?.section.indexOf("group agreement")).toBeLessThan(
+      result?.section.indexOf("Alice preference") ?? -1,
+    );
+    expect(result?.section).not.toContain("Bob preference");
+  });
+
+  it("honors the total injection character budget by dropping person items first", async () => {
+    const { config, store } = await openStore();
+    config.maxInjectChars = 120;
+    await store.replaceOwner("session", "group:100", [{ content: "session" }]);
+    await store.replaceOwner("person", "qq:42", [
+      { content: "person detail ".repeat(8) },
+    ]);
+
+    const result = await buildMemorySection({
+      peerId: 100,
+      scene: "group",
+      people: [{ senderId: 42, senderName: "Alice" }],
+      store,
+      config,
+    });
+
+    expect(result?.section.length).toBeLessThanOrEqual(120);
+    expect(result?.section).toContain("session");
+    expect(result?.section).not.toContain("person detail");
+  });
+
+  it("rejects cross-owner and pinned mutations", async () => {
+    const { store } = await openStore();
+    await store.replaceOwner("person", "qq:42", [
+      { content: "manual fact", pinned: true },
+    ]);
+    const [item] = await store.readOwner("person", "qq:42");
+    const context = {
+      sourceSessionKey: "group:100",
+      sourceMessageSeq: 1,
+      visibilitySessionKey: "group:100",
     };
-
     await expect(
-      store.writeReflectionAndMark(reflection, 100, [
-        { peerId: 100, seq: 1 },
-        { peerId: 100, seq: 2 },
-      ]),
-    ).rejects.toThrow("forced transaction failure");
+      store.patchOwner(
+        "person",
+        "qq:99",
+        [{ op: "delete", id: item.id }],
+        context,
+      ),
+    ).rejects.toThrow("another owner");
+    await expect(
+      store.patchOwner(
+        "person",
+        "qq:42",
+        [{ op: "update", id: item.id, content: "changed" }],
+        context,
+      ),
+    ).rejects.toThrow("pinned");
+  });
 
-    expect(await store.readReflection(42, 100)).toBeUndefined();
-    expect(await store.unreflectedCount(42, 100)).toBe(2);
+  it("rolls back a patch that exceeds the configured owner limit", async () => {
+    const { store } = await openStore(1);
+    const context = {
+      sourceSessionKey: "group:100",
+      sourceMessageSeq: 1,
+      visibilitySessionKey: "group:100",
+    };
+    await expect(
+      store.patchOwner(
+        "person",
+        "qq:42",
+        [
+          { op: "add", content: "one" },
+          { op: "add", content: "two" },
+        ],
+        context,
+      ),
+    ).rejects.toThrow("limit exceeded");
+    expect(await store.readOwner("person", "qq:42")).toEqual([]);
   });
 });

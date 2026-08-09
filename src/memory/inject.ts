@@ -1,81 +1,86 @@
 import type { MemoryConfig } from "../config.js";
-import type { MemoryStore } from "./store.js";
-import type { MemoryFact, MemoryScene, MemorySectionData } from "./types.js";
 import { renderMemory } from "../util/segments.js";
+import type {
+  InjectedPersonMemory,
+  MemoryPerson,
+  MemoryScene,
+  MemorySectionData,
+} from "./types.js";
+import { friendSessionKey, groupSessionKey, personOwnerKey } from "./types.js";
+import type { MemoryStore } from "./store.js";
 
-/**
- * Build the "things you remember" injection section for the system prompt.
- *
- * Group scene injects two layers (in order):
- *   1. peer-level (group reflection + unreflected conversation observations) — background, first
- *   2. sender-level (person reflection + unreflected interaction observations) — current speaker
- * Friend scene injects only sender-level.
- *
- * Returns undefined when there's no content (caller omits the entire section).
- */
+/** Load session memory first, followed by people present in the recent prompt window. */
 export async function buildMemorySection(o: {
-  senderId: number;
   peerId: number;
-  senderName: string;
   scene: MemoryScene;
+  people: MemoryPerson[];
   store: MemoryStore;
   config: MemoryConfig;
 }): Promise<MemorySectionData | undefined> {
-  // Sender level (person)
-  const [reflection, observationEntries] = await Promise.all([
-    o.store.readReflection(o.senderId, o.peerId),
-    o.store.unreflected(o.senderId, o.peerId, o.config.injectMaxObservations),
+  const visibilitySessionKey =
+    o.scene === "group"
+      ? groupSessionKey(o.peerId)
+      : friendSessionKey(o.peerId);
+  const selectedPeople = o.people.slice(0, o.config.maxPeople);
+  const personKeys = selectedPeople.map((person) =>
+    personOwnerKey(person.senderId),
+  );
+
+  const [sessionItems, personItems] = await Promise.all([
+    o.scene === "group"
+      ? o.store.readOwner("session", visibilitySessionKey, {
+          visibilitySessionKey,
+          limit: o.config.maxItemsPerSession,
+        })
+      : Promise.resolve([]),
+    o.store.readPeople(
+      personKeys,
+      visibilitySessionKey,
+      o.config.maxItemsPerPerson,
+    ),
   ]);
-  const observations = observationEntries.map((e) => ({
-    ts: e.ts,
-    summary: e.summary,
+  const people: InjectedPersonMemory[] = selectedPeople.map((person) => ({
+    ...person,
+    items: personItems.get(personOwnerKey(person.senderId)) ?? [],
   }));
-
-  // Peer level (group portrait, group scene only)
-  let groupFacts: MemoryFact[] | undefined;
-  let groupObservations: { ts: number; summary: string }[] | undefined;
-  if (o.scene === "group") {
-    const [groupReflection, convs] = await Promise.all([
-      o.store.readGroupReflection(o.peerId),
-      o.store.unreflectedConversations(
-        o.peerId,
-        o.config.conversation.injectMax,
-      ),
-    ]);
-    if (groupReflection && groupReflection.facts.length > 0) {
-      groupFacts = groupReflection.facts;
-    }
-    if (convs.length > 0) {
-      groupObservations = convs.map((e) => ({ ts: e.ts, summary: e.summary }));
-    }
-  }
-
-  const facts = reflection?.facts ?? [];
-
   if (
-    facts.length === 0 &&
-    observations.length === 0 &&
-    (!groupFacts || groupFacts.length === 0) &&
-    (!groupObservations || groupObservations.length === 0)
-  ) {
+    sessionItems.length === 0 &&
+    people.every((person) => !person.items.length)
+  )
     return undefined;
-  }
 
-  const section = renderMemory({
-    peerId: o.peerId,
-    groupFacts,
-    groupObservations,
-    senderId: o.senderId,
-    senderName: o.senderName,
-    facts,
-    observations,
-  });
+  const mutableSession = [...sessionItems];
+  const mutablePeople = people.map((person) => ({
+    ...person,
+    items: [...person.items],
+  }));
+  const prefix = "## 你记得的事\n";
+  const render = () =>
+    `${prefix}${renderMemory({
+      sessionKey: o.scene === "group" ? visibilitySessionKey : undefined,
+      sessionItems: mutableSession,
+      people: mutablePeople,
+    })}`;
+  let section = render();
+  while (section.length > o.config.maxInjectChars) {
+    const person = [...mutablePeople]
+      .reverse()
+      .find((candidate) => candidate.items.length > 0);
+    if (person) person.items.pop();
+    else if (mutableSession.length > 0) mutableSession.pop();
+    else break;
+    section = render();
+  }
+  if (
+    mutableSession.length === 0 &&
+    mutablePeople.every((person) => person.items.length === 0)
+  )
+    return undefined;
 
   return {
-    section: `## 你记得的事\n${section}`,
-    facts,
-    observations,
-    groupFacts,
-    groupObservations,
+    section,
+    sessionKey: o.scene === "group" ? visibilitySessionKey : undefined,
+    sessionItems: mutableSession,
+    people: mutablePeople.filter((person) => person.items.length > 0),
   };
 }

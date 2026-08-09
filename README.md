@@ -186,7 +186,7 @@ After the main agent produces a draft, a second fast model (non-thinking, low te
 
 - `@fraqjs/plugin-message-store` stores raw Milky messages in the shared SQLite database. It serves local `get_message` and `get_history_messages` lookups first, refreshes temporary resource URLs on read, and falls back to Milky when no local row exists. The default retention is 30 days.
 - `HistoryCache` remains the in-process rolling prompt cache. It isolates each active peer and avoids rebuilding the prompt on every message.
-- `src/memory/` stores distilled observations and reflections for long-term recall. MessageStore does not replace reflection memory.
+- `src/memory/` stores explicit long-term items owned by either a person (`qq:<id>`) or a group session (`group:<id>`). After the normal reply is delivered, the same main Agent continues with a fixed maintenance prompt; execute-time guards allow only memory tools in that phase. Group memory is injected first, followed by memory for people present in the recent context window.
 - Tool calls, model messages, and other agent-internal history belong to the observability store under `data/obs/`; they are not written to MessageStore.
 
 ## Modules
@@ -198,7 +198,7 @@ After the main agent produces a draft, a second fast model (non-thinking, low te
 | `src/bot.ts`         | Bot wiring (plugin install, obs server, handlers)               |
 | `src/index.ts`       | Entry point                                                     |
 | `src/agent/`         | Agent creation, runner, tone pass                               |
-| `src/memory/`        | Memory system (observe/reflect/inject/recall/conversation)      |
+| `src/memory/`        | Person/session memory storage, injection, and maintenance       |
 | `src/knowledge/`     | Generic per-group JSONL knowledge loading and retrieval         |
 | `src/message-store/` | Outgoing-message durability adapter for the official store      |
 | `src/obs/`           | Observability (events, bus, persistence, console, HTTP/SSE)     |
@@ -207,7 +207,7 @@ After the main agent produces a draft, a second fast model (non-thinking, low te
 | `src/sandbox/`       | Docker sandbox (creation, exec, file ops, hardening)            |
 | `src/session/`       | Rolling history cache                                           |
 | `src/tools/`         | Agent tools (bash, read, write, QQ API, send, download, vision) |
-| `src/util/`          | Message predicates and project-owned memory/recall XML          |
+| `src/util/`          | Message predicates and project-owned memory XML                 |
 | `web/`               | Dashboard frontend                                              |
 
 ## License

@@ -8,7 +8,7 @@ import type { Context as HonoContext } from "hono";
 import { streamSSE, type SSEStreamingApi } from "hono/streaming";
 import { z } from "zod";
 import type { Memory } from "../memory/index.js";
-import type { MemoryFact } from "../memory/types.js";
+import type { MemoryOwnerType } from "../memory/types.js";
 import type { Obs } from "./bus.js";
 import type { ObsEvent, ObsRun } from "./events.js";
 
@@ -18,10 +18,17 @@ const SSE_HEARTBEAT_MS = 15_000;
 const bulkDeleteBody = z
   .object({ runIds: z.array(z.string().min(1).max(200)).max(5_000) })
   .strict();
-const factsBody = z
+const memoryItemsBody = z
   .object({
-    facts: z.array(
-      z.object({ text: z.string(), ts: z.number().finite() }).strict(),
+    items: z.array(
+      z
+        .object({
+          id: z.number().int().positive().optional(),
+          content: z.string().trim().min(1).max(500),
+          pinned: z.boolean().optional(),
+          visibilitySessionKey: z.string().min(1).max(64).optional(),
+        })
+        .strict(),
     ),
   })
   .strict();
@@ -250,68 +257,59 @@ function registerMemoryRoutes(
     getMemory?.() ??
     c.json({ error: "memory system not enabled" } as const, 503);
 
-  app.get("/api/memory/reflections", async (c) => {
-    const mem = memory(c);
-    return mem instanceof Response ? mem : c.json(await mem.listReflections());
-  });
-  app.get("/api/memory/reflections/:key", async (c) => {
+  app.get("/api/memory/owners", async (c) => {
     const mem = memory(c);
     if (mem instanceof Response) return mem;
-    const data = await mem.getReflection(c.req.param("key"));
-    return data ? c.json(data) : c.json({ error: "not found" } as const, 404);
+    const type = c.req.query("type");
+    if (type !== undefined && type !== "person" && type !== "session")
+      return c.json({ error: "invalid owner type" } as const, 400);
+    return c.json(await mem.listOwners(type as MemoryOwnerType | undefined));
   });
-  app.put("/api/memory/reflections/:key", async (c) => {
+  app.get("/api/memory/owners/:ownerType/:ownerKey", async (c) => {
     const mem = memory(c);
     if (mem instanceof Response) return mem;
-    const parsed = await parseJson(c, factsBody);
+    const owner = parseMemoryOwner(c);
+    if (!owner) return c.json({ error: "invalid memory owner" } as const, 400);
+    const items = await mem.readOwner(owner.ownerType, owner.ownerKey);
+    return items.length > 0
+      ? c.json({ items })
+      : c.json({ error: "not found" } as const, 404);
+  });
+  app.put("/api/memory/owners/:ownerType/:ownerKey", async (c) => {
+    const mem = memory(c);
+    if (mem instanceof Response) return mem;
+    const owner = parseMemoryOwner(c);
+    if (!owner) return c.json({ error: "invalid memory owner" } as const, 400);
+    const parsed = await parseJson(c, memoryItemsBody);
     if (!parsed.ok) return parsed.response;
-    const ok = await mem.updateReflection(
-      c.req.param("key"),
-      parsed.data.facts,
-    );
-    return ok ? c.json({ ok }) : c.json({ ok }, 404);
+    await mem.replaceOwner(owner.ownerType, owner.ownerKey, parsed.data.items);
+    return c.json({ ok: true });
   });
-  app.delete("/api/memory/reflections/:key", async (c) => {
+  app.delete("/api/memory/owners/:ownerType/:ownerKey", async (c) => {
     const mem = memory(c);
-    return mem instanceof Response
-      ? mem
-      : c.json({ deleted: await mem.deleteReflection(c.req.param("key")) });
+    if (mem instanceof Response) return mem;
+    const owner = parseMemoryOwner(c);
+    if (!owner) return c.json({ error: "invalid memory owner" } as const, 400);
+    return c.json({
+      deleted: await mem.deleteOwner(owner.ownerType, owner.ownerKey),
+    });
   });
+}
 
-  app.get("/api/memory/groups", async (c) => {
-    const mem = memory(c);
-    return mem instanceof Response
-      ? mem
-      : c.json(await mem.listGroupReflections());
-  });
-  app.get("/api/memory/groups/:peerId", async (c) => {
-    const mem = memory(c);
-    if (mem instanceof Response) return mem;
-    const peerId = parsePeerId(c.req.param("peerId"));
-    if (peerId === undefined)
-      return c.json({ error: "invalid peerId" } as const, 400);
-    const data = await mem.getGroupReflection(peerId);
-    return data ? c.json(data) : c.json({ error: "not found" } as const, 404);
-  });
-  app.put("/api/memory/groups/:peerId", async (c) => {
-    const mem = memory(c);
-    if (mem instanceof Response) return mem;
-    const peerId = parsePeerId(c.req.param("peerId"));
-    if (peerId === undefined)
-      return c.json({ error: "invalid peerId" } as const, 400);
-    const parsed = await parseJson(c, factsBody);
-    if (!parsed.ok) return parsed.response;
-    const ok = await mem.updateGroupReflection(peerId, parsed.data.facts);
-    return ok ? c.json({ ok }) : c.json({ ok }, 404);
-  });
-  app.delete("/api/memory/groups/:peerId", async (c) => {
-    const mem = memory(c);
-    if (mem instanceof Response) return mem;
-    const peerId = parsePeerId(c.req.param("peerId"));
-    if (peerId === undefined)
-      return c.json({ error: "invalid peerId" } as const, 400);
-    return c.json({ deleted: await mem.deleteGroupReflection(peerId) });
-  });
+function parseMemoryOwner(c: HonoContext): {
+  ownerType: MemoryOwnerType;
+  ownerKey: string;
+} | null {
+  const ownerType = c.req.param("ownerType");
+  const ownerKey = c.req.param("ownerKey");
+  if (ownerType !== "person" && ownerType !== "session") return null;
+  if (!ownerKey) return null;
+  if (
+    (ownerType === "person" && !/^qq:\d+$/.test(ownerKey)) ||
+    (ownerType === "session" && !/^group:\d+$/.test(ownerKey))
+  )
+    return null;
+  return { ownerType, ownerKey };
 }
 
 async function parseJson<T>(
@@ -365,11 +363,6 @@ function writeEvent(stream: SSEStreamingApi, event: ObsEvent): Promise<void> {
     event: "obs",
     data: JSON.stringify(event),
   });
-}
-
-function parsePeerId(value: string): number | undefined {
-  const parsed = Number(value);
-  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 function matchesAuthToken(

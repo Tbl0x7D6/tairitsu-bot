@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { NButton, NResult, NSplit, useDialog, useMessage } from "naive-ui";
-import type { MemoryFact, ReflectionEntry } from "../../api/contracts.js";
+import type {
+  MemoryOwnerEntry,
+  ReplaceMemoryItem,
+} from "../../api/contracts.js";
 import { errorMessage, HttpError } from "../../api/http.js";
 import { createMemoryApi } from "../../api/memory.js";
 import { useMediaQuery } from "../../composables/useMediaQuery.js";
-import { dateToTimestamp, timestampToDate } from "../../domain/memory.js";
 import MemoryEditorPane, {
-  type EditableFact,
+  type EditableMemoryItem,
   type MemorySelection,
 } from "./MemoryEditorPane.vue";
 import MemoryListPane from "./MemoryListPane.vue";
@@ -16,47 +18,46 @@ const api = createMemoryApi();
 const message = useMessage();
 const dialog = useDialog();
 const compact = useMediaQuery("(max-width: 1023px)");
-const subtab = ref<"person" | "group">("person");
-const people = shallowRef<ReflectionEntry[]>([]);
-const groups = shallowRef<ReflectionEntry[]>([]);
+const subtab = ref<"person" | "session">("person");
+const people = shallowRef<MemoryOwnerEntry[]>([]);
+const sessions = shallowRef<MemoryOwnerEntry[]>([]);
 const query = ref("");
 const listLoading = ref(false);
 const listError = shallowRef<unknown>(null);
 const selection = shallowRef<MemorySelection | null>(null);
-const draft = ref<EditableFact[] | null>(null);
+const draft = ref<EditableMemoryItem[] | null>(null);
 const original = ref("[]");
 const editorLoading = ref(false);
 const saving = ref(false);
 const editorError = ref<string | null>(null);
-let nextFactId = 1;
+let nextLocalId = -1;
 let listController: AbortController | null = null;
 let editorController: AbortController | null = null;
 
 const list = computed(() =>
-  subtab.value === "person" ? people.value : groups.value,
+  subtab.value === "person" ? people.value : sessions.value,
 );
 const filtered = computed(() => {
   const needle = query.value.trim();
-  if (!needle) return list.value;
-  return list.value.filter((entry) =>
-    `${entry.key} ${entry.senderId ?? ""} ${entry.peerId ?? ""}`.includes(
-      needle,
-    ),
-  );
+  return needle
+    ? list.value.filter((entry) =>
+        `${entry.ownerKey} ${entry.personId ?? ""} ${entry.peerId ?? ""}`.includes(
+          needle,
+        ),
+      )
+    : list.value;
 });
 const dirty = computed(
   () => JSON.stringify(draft.value ?? []) !== original.value,
 );
 const selectedToken = computed(() =>
   selection.value
-    ? selection.value.kind === "group"
-      ? `group:${selection.value.peerId}`
-      : `person:${selection.value.key}`
+    ? `${selection.value.ownerType}:${selection.value.ownerKey}`
     : null,
 );
 const fatalError = computed(
   () =>
-    listError.value && people.value.length === 0 && groups.value.length === 0,
+    listError.value && people.value.length === 0 && sessions.value.length === 0,
 );
 
 onMounted(() => {
@@ -76,13 +77,13 @@ async function reload() {
   listLoading.value = true;
   listError.value = null;
   try {
-    const [nextPeople, nextGroups] = await Promise.all([
-      api.listReflections(controller.signal),
-      api.listGroups(controller.signal),
+    const [nextPeople, nextSessions] = await Promise.all([
+      api.listOwners("person", controller.signal),
+      api.listOwners("session", controller.signal),
     ]);
     if (controller.signal.aborted) return;
     people.value = nextPeople;
-    groups.value = nextGroups;
+    sessions.value = nextSessions;
   } catch (error) {
     if (!controller.signal.aborted) listError.value = error;
   } finally {
@@ -93,12 +94,12 @@ async function reload() {
   }
 }
 
-async function selectEntry(entry: ReflectionEntry) {
-  const next: MemorySelection =
-    entry.kind === "group"
-      ? { kind: "group", key: entry.key, peerId: entry.peerId }
-      : { kind: "person", key: entry.key };
-  if (token(next) === selectedToken.value) return;
+async function selectEntry(entry: MemoryOwnerEntry) {
+  const next: MemorySelection = {
+    ownerType: entry.ownerType,
+    ownerKey: entry.ownerKey,
+  };
+  if (`${next.ownerType}:${next.ownerKey}` === selectedToken.value) return;
   if (!(await requestLeave())) return;
   selection.value = next;
   await loadEditor(next);
@@ -113,13 +114,23 @@ async function loadEditor(target: MemorySelection) {
   draft.value = null;
   original.value = "[]";
   try {
-    const data =
-      target.kind === "group"
-        ? await api.group(target.peerId!, controller.signal)
-        : await api.reflection(target.key, controller.signal);
-    if (controller.signal.aborted || token(target) !== selectedToken.value)
+    const data = await api.owner(
+      target.ownerType,
+      target.ownerKey,
+      controller.signal,
+    );
+    if (
+      controller.signal.aborted ||
+      `${target.ownerType}:${target.ownerKey}` !== selectedToken.value
+    )
       return;
-    const next = data.facts.map(toEditable);
+    const next = data.items.map((item) => ({
+      localId: item.id,
+      id: item.id,
+      content: item.content,
+      pinned: item.pinned,
+      visibilitySessionKey: item.visibilitySessionKey,
+    }));
     draft.value = next;
     original.value = JSON.stringify(next);
   } catch (error) {
@@ -134,27 +145,23 @@ async function loadEditor(target: MemorySelection) {
 
 async function save() {
   if (!selection.value) return;
-  const facts: MemoryFact[] = (draft.value ?? [])
-    .filter((fact) => fact.text.trim())
-    .map((fact) => ({
-      text: fact.text.trim(),
-      ts: dateToTimestamp(fact.date),
+  const items: ReplaceMemoryItem[] = (draft.value ?? [])
+    .filter((item) => item.content.trim())
+    .map((item) => ({
+      id: item.id,
+      content: item.content.trim(),
+      pinned: item.pinned,
+      visibilitySessionKey: item.visibilitySessionKey,
     }));
-  if (facts.some((fact) => !Number.isFinite(fact.ts))) {
-    editorError.value = "存在无效日期";
-    return;
-  }
   saving.value = true;
   editorError.value = null;
   try {
-    const result =
-      selection.value.kind === "group"
-        ? await api.updateGroup(selection.value.peerId!, facts)
-        : await api.updateReflection(selection.value.key, facts);
-    if (!result.ok) throw new Error("条目可能已被删除");
-    const next = facts.map(toEditable);
-    draft.value = next;
-    original.value = JSON.stringify(next);
+    await api.replaceOwner(
+      selection.value.ownerType,
+      selection.value.ownerKey,
+      items,
+    );
+    await loadEditor(selection.value);
     await reload();
     message.success("记忆已保存");
   } catch (error) {
@@ -168,18 +175,15 @@ function deleteSelection() {
   if (!selection.value) return;
   const target = selection.value;
   dialog.warning({
-    title: "删除整条记忆",
-    content: "确定删除这条记忆？此操作不可撤销。",
+    title: "删除整组记忆",
+    content: "确定删除这个 owner 的全部记忆？此操作不可撤销。",
     positiveText: "删除",
     negativeText: "取消",
     onPositiveClick: async () => {
       saving.value = true;
       try {
-        const result =
-          target.kind === "group"
-            ? await api.deleteGroup(target.peerId!)
-            : await api.deleteReflection(target.key);
-        if (!result.deleted) throw new Error("条目已经不存在");
+        const result = await api.deleteOwner(target.ownerType, target.ownerKey);
+        if (!result.deleted) throw new Error("记忆已经不存在");
         selection.value = null;
         draft.value = null;
         original.value = "[]";
@@ -194,9 +198,8 @@ function deleteSelection() {
   });
 }
 
-async function changeSubtab(next: "person" | "group") {
-  if (next === subtab.value) return;
-  if (!(await requestLeave())) return;
+async function changeSubtab(next: "person" | "session") {
+  if (next === subtab.value || !(await requestLeave())) return;
   subtab.value = next;
   selection.value = null;
   draft.value = null;
@@ -221,12 +224,21 @@ function requestLeave(): Promise<boolean> {
       closable: false,
       maskClosable: false,
       onPositiveClick: () => {
-        draft.value = JSON.parse(original.value) as EditableFact[];
+        draft.value = JSON.parse(original.value) as EditableMemoryItem[];
         resolve(true);
       },
       onNegativeClick: () => resolve(false),
     });
   });
+}
+
+function addItem(): EditableMemoryItem {
+  return {
+    localId: nextLocalId--,
+    content: "",
+    pinned: true,
+    visibilitySessionKey: "*",
+  };
 }
 
 function beforeUnload(event: BeforeUnloadEvent) {
@@ -235,21 +247,7 @@ function beforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = "";
 }
 
-function toEditable(fact: MemoryFact): EditableFact {
-  return {
-    id: nextFactId++,
-    text: fact.text,
-    date: timestampToDate(fact.ts),
-  };
-}
-
-function token(target: MemorySelection) {
-  return target.kind === "group"
-    ? `group:${target.peerId}`
-    : `person:${target.key}`;
-}
-
-defineExpose({ requestLeave });
+defineExpose({ requestLeave, addItem });
 </script>
 
 <template>
@@ -268,18 +266,17 @@ defineExpose({ requestLeave });
     :description="errorMessage(listError)"
     style="margin: auto"
   >
-    <template #footer>
-      <NButton type="primary" @click="reload">重试</NButton>
-    </template>
+    <template #footer
+      ><NButton type="primary" @click="reload">重试</NButton></template
+    >
   </NResult>
-
   <template v-else-if="compact">
     <MemoryListPane
       v-if="!selection"
       :entries="filtered"
       :subtab="subtab"
       :people-count="people.length"
-      :group-count="groups.length"
+      :session-count="sessions.length"
       :query="query"
       :loading="listLoading"
       :selected-token="selectedToken"
@@ -303,7 +300,6 @@ defineExpose({ requestLeave });
       @back="back"
     />
   </template>
-
   <NSplit
     v-else
     direction="horizontal"
@@ -317,7 +313,7 @@ defineExpose({ requestLeave });
         :entries="filtered"
         :subtab="subtab"
         :people-count="people.length"
-        :group-count="groups.length"
+        :session-count="sessions.length"
         :query="query"
         :loading="listLoading"
         :selected-token="selectedToken"

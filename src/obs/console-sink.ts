@@ -24,7 +24,7 @@ export function consoleSink(e: ObsEvent): void {
     case "llm.request": {
       const msgCount = e.messages.length;
       console.log(
-        `${DIM}→ req#${e.callIndex} ${e.provider ?? "?"}/${e.model} msgs=${msgCount}${RESET}`,
+        `${DIM}→ ${e.agentPhase ?? "normal"} req#${e.callIndex} ${e.provider ?? "?"}/${e.model} msgs=${msgCount}${RESET}`,
       );
       break;
     }
@@ -47,6 +47,11 @@ export function consoleSink(e: ObsEvent): void {
         `${YELLOW}📦 ${e.toolName} → ${e.ok ? "" : RED + "ERR " + RESET + YELLOW}${short(e.output, 200)} (${e.durationMs}ms)${RESET}`,
       );
       break;
+    case "tool.denied":
+      console.log(
+        `${RED}⛔ ${e.agentPhase ?? "normal"}.${e.toolName}: ${e.reason}${RESET}`,
+      );
+      break;
     case "sandbox":
       console.log(
         `${DIM}🐳 sandbox.${e.action}${e.detail ? " " + e.detail : ""}${RESET}`,
@@ -63,11 +68,27 @@ export function consoleSink(e: ObsEvent): void {
     case "memory.inject": {
       const tag = `${DIM}🧠 memory.inject[${e.senderName}]`;
       const groupPart =
-        e.groupFacts || e.groupObservations
-          ? ` · group ${e.groupFacts?.length ?? 0}gf/${e.groupObservations?.length ?? 0}co`
-          : "";
-      const counts = `${DIM} · ${e.facts.length} facts / ${e.observations.length} obs${groupPart}${RESET}`;
+        e.sessionItems.length > 0 ? ` · session ${e.sessionItems.length}` : "";
+      const personItems = e.people.reduce(
+        (total, person) => total + person.items.length,
+        0,
+      );
+      const counts = `${DIM} · people ${personItems}${groupPart}${RESET}`;
       console.log(`${tag}${counts}`);
+      break;
+    }
+    case "memory.maintenance.start":
+      console.log(`${DIM}🧠 memory.maintenance start${RESET}`);
+      break;
+    case "memory.maintenance.finish": {
+      const cache =
+        e.promptCacheHitTokens !== undefined &&
+        e.promptCacheMissTokens !== undefined
+          ? ` cache=${e.promptCacheHitTokens}/${e.promptCacheMissTokens}`
+          : "";
+      console.log(
+        `${e.ok ? GREEN : RED}🧠 memory.maintenance ${e.ok ? "ok" : "fail"} changed=${e.changedItems}${cache} ${e.durationMs}ms${RESET}`,
+      );
       break;
     }
     case "reply":

@@ -44,7 +44,6 @@ export async function startBot(
     ctx.install(MemorySchemaPlugin);
     ctx.install(MemoryPlugin, {
       config: config.memory,
-      obs,
       onReady: (memory) => app.setMemory(memory),
     });
   }

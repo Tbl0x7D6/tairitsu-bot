@@ -137,45 +137,19 @@ export interface WebSearchConfig {
   timeoutMs: number;
 }
 
-/**
- * Memory system (observation → reflection layered, disclosed on-demand).
- */
+/** Long-term memory maintained explicitly by the main agent after each run. */
 export interface MemoryConfig {
   enabled: boolean;
-  /** per_session (default) = scene isolation, private chat learnings don't surface in groups; global = cross-scene merge. */
-  scopeMode: "per_session" | "global";
-  /** Max core facts per person. Default 20. */
-  maxFactsPerUser: number;
-  /** Observation summary model alias. Default "memory" (flash). */
-  observationModel: string;
-  /** Reflection recomputation model alias. Default "memory" (flash). */
-  reflectionModel: string;
-  /** Trigger reflection when unreflected observations reach this count. Default 5. */
-  reflectThreshold: number;
-  /** Max unreflected observations to inject. Default 5. */
-  injectMaxObservations: number;
-  /** Passive group-chat observation config. */
-  conversation: ConversationConfig;
-}
-
-/** Passive group-chat observation: accumulate batch → summary observation → enough → reflection. */
-export interface ConversationConfig {
-  /** Passive group-chat observation master switch. */
-  enabled: boolean;
-  /** Char threshold: total unobserved chars reaching this triggers observation. Default 800. */
-  charThreshold: number;
-  /** Message count threshold: triggers when this many accumulate (fallback for short messages). Default 30. */
-  maxMessages: number;
-  /** Max backlog: drop oldest unobserved messages when exceeded (prevents unbounded growth). Default 100. */
-  maxBacklog: number;
-  /** Observation summary + group reflection model alias. Default "memory". */
-  model: string;
-  /** Trigger group reflection when this many conversations accumulate. Default 5. */
-  reflectThreshold: number;
-  /** Group portrait fact cap (tighter than personal; group info is noisier). Default 10. */
-  maxGroupFacts: number;
-  /** Max conversation observations to inject. Default 3. */
-  injectMax: number;
+  /** Maximum distinct people whose memories are injected from the recent window. */
+  maxPeople: number;
+  /** Maximum stored and injected items for one person. */
+  maxItemsPerPerson: number;
+  /** Maximum stored and injected items for one group session. */
+  maxItemsPerSession: number;
+  /** Hard character budget for the rendered memory section. */
+  maxInjectChars: number;
+  /** Maximum tool-loop steps in the background maintenance continuation. */
+  maintenanceMaxSteps: number;
 }
 
 export interface SecurityConfig {
@@ -304,22 +278,11 @@ const DEFAULTS = {
   },
   memory: {
     enabled: true,
-    scopeMode: "per_session" as const,
-    maxFactsPerUser: 20,
-    observationModel: "memory",
-    reflectionModel: "memory",
-    reflectThreshold: 5,
-    injectMaxObservations: 5,
-    conversation: {
-      enabled: true,
-      charThreshold: 800,
-      maxMessages: 30,
-      maxBacklog: 100,
-      model: "memory",
-      reflectThreshold: 5,
-      maxGroupFacts: 10,
-      injectMax: 3,
-    },
+    maxPeople: 8,
+    maxItemsPerPerson: 10,
+    maxItemsPerSession: 20,
+    maxInjectChars: 8_000,
+    maintenanceMaxSteps: 6,
   },
   security: { auditEnabled: false },
   sandbox: {
@@ -396,13 +359,18 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     },
   };
   const memory: MemoryConfig = {
-    ...DEFAULTS.memory,
-    ...raw.memory,
-    conversation: {
-      ...DEFAULTS.memory.conversation,
-      ...raw.memory?.conversation,
-    },
+    enabled: raw.memory?.enabled ?? DEFAULTS.memory.enabled,
+    maxPeople: raw.memory?.maxPeople ?? DEFAULTS.memory.maxPeople,
+    maxItemsPerPerson:
+      raw.memory?.maxItemsPerPerson ?? DEFAULTS.memory.maxItemsPerPerson,
+    maxItemsPerSession:
+      raw.memory?.maxItemsPerSession ?? DEFAULTS.memory.maxItemsPerSession,
+    maxInjectChars:
+      raw.memory?.maxInjectChars ?? DEFAULTS.memory.maxInjectChars,
+    maintenanceMaxSteps:
+      raw.memory?.maintenanceMaxSteps ?? DEFAULTS.memory.maintenanceMaxSteps,
   };
+  validateMemoryConfig(memory);
   const obs: ObsConfig = { ...DEFAULTS.obs, ...raw.obs };
   if (!database.path.trim())
     throw new Error("config.json: database.path must not be empty");
@@ -472,6 +440,16 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     },
     obs,
   };
+}
+
+function validateMemoryConfig(config: MemoryConfig): void {
+  for (const [key, value] of Object.entries(config).filter(
+    ([key]) => key !== "enabled",
+  )) {
+    if (!Number.isInteger(value) || value < 1) {
+      throw new Error(`config.json: memory.${key} must be a positive integer`);
+    }
+  }
 }
 
 function validateWebSearchConfig(config: WebSearchConfig): void {

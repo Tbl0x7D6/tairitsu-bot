@@ -1,6 +1,7 @@
 import type { LanguageModel, LanguageModelMiddleware } from "ai";
 import type { PromptPart, SerializedPromptMessage } from "./events.js";
 import type { Obs } from "./bus.js";
+import type { AgentPhase } from "../agent/phase.js";
 
 /** Object-backed models accepted by AI SDK 7's wrapLanguageModel (string registry IDs are excluded). */
 type WrappableLanguageModel = Exclude<LanguageModel, string>;
@@ -15,15 +16,18 @@ type WrappableLanguageModel = Exclude<LanguageModel, string>;
 export function createObsMiddleware(
   obs: Obs,
   runId: string,
+  getPhase?: () => AgentPhase,
 ): LanguageModelMiddleware {
-  let callIndex = 0;
+  const calls: Record<AgentPhase, number> = { normal: 0, memory: 0 };
   return {
     specificationVersion: "v4",
     transformParams: async ({ params, model }) => {
-      callIndex += 1;
+      const agentPhase = getPhase?.() ?? "normal";
+      const callIndex = ++calls[agentPhase];
       obs.emit({
         type: "llm.request",
         runId,
+        agentPhase,
         callIndex,
         model: model.modelId,
         provider: model.provider,

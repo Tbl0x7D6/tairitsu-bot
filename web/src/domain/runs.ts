@@ -1,5 +1,5 @@
 import type {
-  MemoryFact,
+  MemoryItem,
   ObsEvent,
   ObsRun,
   SerializedPromptMessage,
@@ -13,6 +13,7 @@ export interface ToolEntry {
 }
 
 export interface Step {
+  phase: "normal" | "memory";
   step: number;
   request?: {
     callIndex: number;
@@ -65,21 +66,21 @@ export interface ReplyForwardView {
 
 export interface MemoryInjectView {
   senderName: string;
-  facts: MemoryFact[];
-  observations: { ts: number; summary: string }[];
+  sessionKey?: string;
+  sessionItems: MemoryItem[];
+  people: Extract<ObsEvent, { type: "memory.inject" }>["people"];
   section: string;
-  groupFacts?: MemoryFact[];
-  groupObservations?: { ts: number; summary: string }[];
 }
 
 export function buildSteps(events: ObsEvent[]): Step[] {
-  const byStep = new Map<number, Step>();
+  const byStep = new Map<string, Step>();
   const toolsByCall = new Map<string, ToolEntry>();
-  const stepOf = (number: number) => {
-    let step = byStep.get(number);
+  const stepOf = (number: number, phase: "normal" | "memory" = "normal") => {
+    const key = `${phase}:${number}`;
+    let step = byStep.get(key);
     if (!step) {
-      step = { step: number, reasoning: [], text: [], tools: [] };
-      byStep.set(number, step);
+      step = { phase, step: number, reasoning: [], text: [], tools: [] };
+      byStep.set(key, step);
     }
     return step;
   };
@@ -88,11 +89,12 @@ export function buildSteps(events: ObsEvent[]): Step[] {
     switch (event.type) {
       case "agent.step":
         if (event.finishReason)
-          stepOf(event.step).finishReason = event.finishReason;
-        else stepOf(event.step);
+          stepOf(event.step, event.agentPhase).finishReason =
+            event.finishReason;
+        else stepOf(event.step, event.agentPhase);
         break;
       case "llm.request":
-        stepOf(event.step ?? event.callIndex).request = {
+        stepOf(event.step ?? event.callIndex, event.agentPhase).request = {
           callIndex: event.callIndex,
           model: event.model,
           provider: event.provider,
@@ -100,13 +102,13 @@ export function buildSteps(events: ObsEvent[]): Step[] {
         };
         break;
       case "llm.reasoning":
-        stepOf(event.step).reasoning.push(event.delta);
+        stepOf(event.step, event.agentPhase).reasoning.push(event.delta);
         break;
       case "llm.text":
-        stepOf(event.step).text.push(event.delta);
+        stepOf(event.step, event.agentPhase).text.push(event.delta);
         break;
       case "llm.usage":
-        stepOf(event.step).usage = {
+        stepOf(event.step, event.agentPhase).usage = {
           inputTokens: event.inputTokens,
           outputTokens: event.outputTokens,
         };
@@ -117,8 +119,11 @@ export function buildSteps(events: ObsEvent[]): Step[] {
           toolName: event.toolName,
           input: event.input,
         };
-        toolsByCall.set(event.callId, tool);
-        stepOf(event.step).tools.push(tool);
+        toolsByCall.set(
+          `${event.agentPhase ?? "normal"}:${event.callId}`,
+          tool,
+        );
+        stepOf(event.step, event.agentPhase).tools.push(tool);
         break;
       }
       case "tool.result": {
@@ -127,10 +132,12 @@ export function buildSteps(events: ObsEvent[]): Step[] {
           output: event.output,
           durationMs: event.durationMs,
         };
-        const tool = toolsByCall.get(event.callId);
+        const tool = toolsByCall.get(
+          `${event.agentPhase ?? "normal"}:${event.callId}`,
+        );
         if (tool) tool.result = result;
         else {
-          stepOf(event.step).tools.push({
+          stepOf(event.step, event.agentPhase).tools.push({
             callId: event.callId,
             toolName: event.toolName,
             result,
@@ -142,7 +149,7 @@ export function buildSteps(events: ObsEvent[]): Step[] {
         break;
     }
   }
-  return [...byStep.values()].sort((a, b) => a.step - b.step);
+  return [...byStep.values()];
 }
 
 export function buildNavNodes(run: ObsRun): NavNode[] {
@@ -161,9 +168,9 @@ export function buildNavNodes(run: ObsRun): NavNode[] {
     if (step.usage)
       hints.push(`${step.usage.inputTokens}/${step.usage.outputTokens} tokens`);
     nodes.push({
-      key: `step:${step.step}`,
+      key: `step:${step.phase}:${step.step}`,
       kind: "step",
-      label: `Step ${step.step}`,
+      label: `${step.phase === "memory" ? "记忆整理" : "回答"} Step ${step.step}`,
       hint: hints.join(" · ") || step.finishReason || "",
       step,
     });
@@ -273,11 +280,10 @@ export function buildMemory(events: ObsEvent[]): MemoryInjectView | null {
   return event
     ? {
         senderName: event.senderName,
-        facts: event.facts,
-        observations: event.observations,
+        sessionKey: event.sessionKey,
+        sessionItems: event.sessionItems,
+        people: event.people,
         section: event.section,
-        groupFacts: event.groupFacts,
-        groupObservations: event.groupObservations,
       }
     : null;
 }
@@ -309,7 +315,13 @@ export function eventSummary(event: ObsEvent): string {
     case "memory":
       return `${event.userId} · ${compact(event.detail, 60)}`;
     case "memory.inject":
-      return `${event.senderName} · ${event.facts.length} 条个人事实`;
+      return `${event.senderName} · ${event.sessionItems.length} 条 session / ${event.people.reduce((sum, person) => sum + person.items.length, 0)} 条个人记忆`;
+    case "memory.maintenance.start":
+      return "后台记忆整理开始";
+    case "memory.maintenance.finish":
+      return `${event.ok ? "整理完成" : "整理失败"} · ${event.changedItems} 条变更${event.promptCacheHitTokens !== undefined && event.promptCacheMissTokens !== undefined ? ` · 缓存 ${event.promptCacheHitTokens}/${event.promptCacheMissTokens}` : ""} · ${event.durationMs}ms`;
+    case "tool.denied":
+      return `${event.toolName} · 已拒绝 · ${event.reason}`;
     case "audit":
       return `${event.phase} · ${event.passed ? "通过" : "拒绝"} · ${event.reason}`;
     case "reply":
