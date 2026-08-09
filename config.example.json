@@ -92,6 +92,15 @@
       }
     }
   },
+  "webSearch": {
+    "enabled": false,
+    "apiKey": "sk-...",
+    "baseURL": "https://api.deepseek.com",
+    "model": "deepseek-v4-flash",
+    "maxResults": 5,
+    "maxOutputTokens": 1500,
+    "timeoutMs": 30000
+  },
   "memory": {
     "enabled": true,
     "scopeMode": "per_session",

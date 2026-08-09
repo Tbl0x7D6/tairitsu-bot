@@ -125,6 +125,18 @@ export interface KnowledgeConfig {
   bases: Record<string, KnowledgeBaseConfig>;
 }
 
+/** DeepSeek Responses API server-side web search. */
+export interface WebSearchConfig {
+  enabled: boolean;
+  /** Optional literal key; DEEPSEEK_API_KEY takes precedence when present. */
+  apiKey?: string;
+  baseURL: string;
+  model: string;
+  maxResults: number;
+  maxOutputTokens: number;
+  timeoutMs: number;
+}
+
 /**
  * Memory system (observation → reflection layered, disclosed on-demand).
  */
@@ -240,6 +252,7 @@ export interface AppConfig {
   database: DatabaseConfig;
   messageStore: MessageStoreConfig;
   knowledge: KnowledgeConfig;
+  webSearch: WebSearchConfig;
   memory: MemoryConfig;
   security: SecurityConfig;
   sandbox: SandboxConfig;
@@ -281,6 +294,14 @@ const DEFAULTS = {
     },
   },
   knowledge: { bases: {} as Record<string, KnowledgeBaseConfig> },
+  webSearch: {
+    enabled: false,
+    baseURL: "https://api.deepseek.com",
+    model: "deepseek-v4-flash",
+    maxResults: 5,
+    maxOutputTokens: 1500,
+    timeoutMs: 30_000,
+  },
   memory: {
     enabled: true,
     scopeMode: "per_session" as const,
@@ -340,6 +361,7 @@ interface RawConfig {
   knowledge?: {
     bases?: Record<string, Partial<KnowledgeBaseConfig>>;
   };
+  webSearch?: Partial<WebSearchConfig>;
   memory?: Partial<MemoryConfig>;
   security?: Partial<SecurityConfig>;
   sandbox?: Partial<SandboxConfig>;
@@ -358,7 +380,12 @@ export function resolveConfig(raw: RawConfig): AppConfig {
   const sessions = raw.sessions ?? {};
   validateNudgeReplyConfigs(sessions);
   const knowledge = resolveKnowledgeConfig(raw.knowledge);
+  const webSearch: WebSearchConfig = {
+    ...DEFAULTS.webSearch,
+    ...raw.webSearch,
+  };
   validateKnowledgeConfigs(sessions, knowledge);
+  validateWebSearchConfig(webSearch);
   const database: DatabaseConfig = { ...DEFAULTS.database, ...raw.database };
   const messageStore: MessageStoreConfig = {
     ...DEFAULTS.messageStore,
@@ -425,6 +452,7 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     database,
     messageStore,
     knowledge,
+    webSearch,
     memory,
     security: { ...DEFAULTS.security, ...raw.security },
     sandbox: {
@@ -444,6 +472,37 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     },
     obs,
   };
+}
+
+function validateWebSearchConfig(config: WebSearchConfig): void {
+  if (!config.baseURL.trim())
+    throw new Error("config.json: webSearch.baseURL must not be empty");
+  if (!config.model.trim())
+    throw new Error("config.json: webSearch.model must not be empty");
+  if (
+    !Number.isInteger(config.maxResults) ||
+    config.maxResults < 1 ||
+    config.maxResults > 10
+  )
+    throw new Error(
+      "config.json: webSearch.maxResults must be an integer between 1 and 10",
+    );
+  if (!Number.isInteger(config.maxOutputTokens) || config.maxOutputTokens < 1)
+    throw new Error(
+      "config.json: webSearch.maxOutputTokens must be a positive integer",
+    );
+  if (!Number.isInteger(config.timeoutMs) || config.timeoutMs < 1)
+    throw new Error(
+      "config.json: webSearch.timeoutMs must be a positive integer",
+    );
+  if (
+    config.enabled &&
+    !config.apiKey?.trim() &&
+    !process.env.DEEPSEEK_API_KEY?.trim()
+  )
+    throw new Error(
+      "config.json: enabled webSearch requires webSearch.apiKey or DEEPSEEK_API_KEY",
+    );
 }
 
 const DEFAULT_KNOWLEDGE_TOOL_DESCRIPTION =

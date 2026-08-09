@@ -204,6 +204,33 @@ describe("message trigger gates", () => {
     );
   });
 
+  it("mounts web search globally when enabled", async () => {
+    const model = createFixedModel();
+    const config = createTestConfig(model, {
+      sessions: { [FRIEND_ID]: { enabled: true } },
+      webSearch: {
+        enabled: true,
+        apiKey: "test-key",
+        baseURL: "https://api.deepseek.com",
+        model: "deepseek-v4-flash",
+        maxResults: 5,
+        maxOutputTokens: 1500,
+        timeoutMs: 30_000,
+      },
+    });
+    const { ctx } = await harness({ model, config });
+
+    await ctx.mock.receiveFriend({ userId: FRIEND_ID }, [
+      inseg.text("搜索今天的新闻"),
+    ]);
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(1));
+    expect(model.doStreamCalls[0]?.tools).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "search_web", type: "function" }),
+      ]),
+    );
+  });
+
   it("observes a normal group message without running the agent", async () => {
     const observe = vi
       .spyOn(Memory.prototype, "onGroupMessage")

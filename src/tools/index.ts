@@ -18,6 +18,10 @@ import {
   createKnowledgeSearchTool,
   type KnowledgeToolOptions,
 } from "./knowledge.js";
+import {
+  createWebSearchTool,
+  type WebSearchToolOptions,
+} from "./web-search.js";
 
 export { createReadTool } from "./read.js";
 export { createWriteTool } from "./write.js";
@@ -42,6 +46,8 @@ export interface BuildToolsOptions {
   memory?: Memory;
   /** Group-selected knowledge base; when provided, search_knowledge is mounted. */
   knowledge?: KnowledgeToolOptions;
+  /** DeepSeek-backed public web search; when provided, search_web is mounted. */
+  webSearch?: WebSearchToolOptions;
   /** Vision model instance; when provided, describe_image tool (image understanding) is mounted. Not mounted if absent. */
   visionModel?: LanguageModel;
 }
@@ -60,6 +66,7 @@ export function buildTools({
   resources,
   memory,
   knowledge,
+  webSearch,
   visionModel,
 }: BuildToolsOptions): ToolSet {
   const messageResources = resources ?? new MessageResources();
@@ -73,6 +80,7 @@ export function buildTools({
     ...(qq.botIsAdmin ? createGroupAdminTools(qq) : {}),
     ...(memory ? createRecallMemoryTool(memory, qq) : {}),
     ...(knowledge ? createKnowledgeSearchTool(knowledge) : {}),
+    ...(webSearch ? createWebSearchTool(webSearch) : {}),
     ...(visionModel
       ? createDescribeImageTool(messageResources, visionModel)
       : {}),

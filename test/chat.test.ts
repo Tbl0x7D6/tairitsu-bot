@@ -156,6 +156,7 @@ describe("official plugin-ai message rendering", () => {
       scene: "group",
       groupId: GROUP_ID,
       senderId: MEMBER_ID,
+      webSearchEnabled: true,
     });
     const memory = renderMemory({
       peerId: GROUP_ID,
@@ -168,6 +169,8 @@ describe("official plugin-ai message rendering", () => {
 
     expect(system).toContain(`[你自己的 QQ 号: ${SELF_ID}]`);
     expect(system).toContain("sender_id 等于下方“你自己的 QQ 号”时就是你自己");
+    expect(system).toContain("先调用 search_web 找到候选页面和链接");
+    expect(system).toContain("obscura fetch <url> --dump markdown");
     expect(memory).toContain(`<group id="${GROUP_ID}">`);
     expect(memory).toContain(`<person id="${MEMBER_ID}" name="member">`);
     expect(MAX_FORWARD_DEPTH).toBe(0);

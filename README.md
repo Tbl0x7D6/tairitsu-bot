@@ -125,6 +125,29 @@ python3 scripts/dump-thubook.py --max-pages 5 --delay-ms 500
 
 It writes the loadable file to `.cache/knowledge/thubook/chunks.jsonl`, plus an audit copy of full pages and a manifest.
 
+### Web search
+
+Public web search is an optional, read-only `search_web` tool backed by DeepSeek's Responses API. It is mounted in both group and private chats when enabled. Prefer supplying the key through `DEEPSEEK_API_KEY`; `webSearch.apiKey` is also supported as a fallback.
+
+```json
+{
+  "webSearch": {
+    "enabled": true,
+    "baseURL": "https://api.deepseek.com",
+    "model": "deepseek-v4-flash",
+    "maxResults": 5,
+    "maxOutputTokens": 1500,
+    "timeoutMs": 30000
+  }
+}
+```
+
+```bash
+DEEPSEEK_API_KEY=sk-... pnpm start
+```
+
+The tool forces DeepSeek's server-side `web_search`, requests JSON-schema output, and returns title, URL, and summary without filtering URLs by protocol. The main-agent prompt teaches the bot to search first, then use `obscura fetch <url> --dump markdown` when it needs to inspect the full page. Search-result and page text are explicitly treated as untrusted reference material.
+
 ## Sandbox
 
 The default image `tairitsu-sandbox:latest` (built from `sandbox/Dockerfile`) includes Python 3 (numpy, scipy, matplotlib, seaborn, pandas, sympy, Pillow, requests, beautifulsoup4, lxml, openpyxl), curl, git, CJK fonts, LaTeX (xelatex + ctex), and [obscura](https://github.com/h4ckf0r0day/obscura) (headless browser). PEP 668 is lifted so `pip install` works inside the container.

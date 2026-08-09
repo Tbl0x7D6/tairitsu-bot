@@ -55,6 +55,7 @@ export function createTestConfig(
     messageStoreEnabled?: boolean;
     sessions?: AppConfig["sessions"];
     knowledge?: AppConfig["knowledge"];
+    webSearch?: AppConfig["webSearch"];
   } = {},
 ): AppConfig {
   return resolveConfig({
@@ -80,6 +81,7 @@ export function createTestConfig(
       autoFlush: { enabled: false },
     },
     knowledge: overrides.knowledge,
+    webSearch: overrides.webSearch,
     memory: {
       enabled: overrides.memoryEnabled ?? false,
     },

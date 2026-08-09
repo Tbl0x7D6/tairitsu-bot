@@ -256,6 +256,17 @@ export class App {
           o.scene === "group" && o.groupId != null
             ? this.resolveKnowledge(o.groupId)
             : undefined,
+        webSearch: this.config.webSearch.enabled
+          ? {
+              apiKey:
+                process.env.DEEPSEEK_API_KEY || this.config.webSearch.apiKey,
+              baseURL: this.config.webSearch.baseURL,
+              model: this.config.webSearch.model,
+              maxResults: this.config.webSearch.maxResults,
+              maxOutputTokens: this.config.webSearch.maxOutputTokens,
+              timeoutMs: this.config.webSearch.timeoutMs,
+            }
+          : undefined,
         visionModel: this.ai.hasModel("vision")
           ? this.ai.model("vision")
           : undefined,
@@ -288,6 +299,7 @@ export class App {
           groupId: o.groupId,
           botIsAdmin,
           senderId: o.senderId,
+          webSearchEnabled: this.config.webSearch.enabled,
           senderIsMaster: botIsAdmin && masters.has(o.senderId),
         },
         memorySection,
