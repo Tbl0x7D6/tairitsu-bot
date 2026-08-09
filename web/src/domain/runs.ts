@@ -324,6 +324,8 @@ export function eventSummary(event: ObsEvent): string {
       return `${event.toolName} · 已拒绝 · ${event.reason}`;
     case "audit":
       return `${event.phase} · ${event.passed ? "通过" : "拒绝"} · ${event.reason}`;
+    case "interaction.nudge":
+      return `${event.scene} · ${event.targetId} · ${event.ok ? "成功" : "失败"} · ${event.durationMs}ms`;
     case "reply":
       return compact(event.text, 80);
     case "tone.start":

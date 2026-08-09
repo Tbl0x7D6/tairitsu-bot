@@ -48,8 +48,19 @@ Create `config.json` at project root:
     "aliases": {
       "agent": "deepseek/deepseek-v4-pro",
       "tone": "deepseek/deepseek-v4-flash",
+      "audit": "deepseek/deepseek-v4-flash",
       "memory": "deepseek/deepseek-v4-flash"
     }
+  },
+  "bot": {
+    "nudgeOnTrigger": true
+  },
+  "security": {
+    "auditEnabled": true,
+    "auditModel": "audit",
+    "auditTimeoutMs": 15000,
+    "auditMaxOutputTokens": 128,
+    "auditBlockedFaceId": "32"
   },
   "sessions": {}
 }
@@ -181,6 +192,10 @@ Naive UI is pinned to 2.44.1. Run `pnpm docs:naive-ui` to cache the matching Chi
 ## Tone Pass
 
 After the main agent produces a draft, a second fast model (non-thinking, low temperature) rewrites it in-character and optionally splits it into multiple messages. Configure via `config.tone`: model, temperature, max messages, segment gap, forward threshold for long group replies.
+
+When `bot.nudgeOnTrigger` is enabled, a triggering friend or group member is nudged before the agent run starts. Nudge delivery is best-effort and does not cancel the run on a Milky error.
+
+When `security.auditEnabled` is enabled, the main agent's raw draft is passed to an isolated, tool-free structured audit using `security.auditModel` before tone starts. Audit model errors, timeouts, missing aliases, and invalid structured responses fail closed; the bot replies only with `seg.face(security.auditBlockedFaceId)`. Once the raw draft passes, tone is trusted and may stream or package its rewritten output without a second audit. Tone-disabled and raw fallback paths reuse the already-approved draft. The default blocked face is QQ face ID `32`; choose any Milky-compatible face ID in configuration.
 
 ## Persistence layers
 

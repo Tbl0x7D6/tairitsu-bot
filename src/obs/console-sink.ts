@@ -59,7 +59,12 @@ export function consoleSink(e: ObsEvent): void {
       break;
     case "audit":
       console.log(
-        `${e.passed ? GREEN : RED}🛡 audit.${e.phase}: ${e.passed ? "pass" : "block"} ${e.reason}${RESET}`,
+        `${e.passed ? GREEN : RED}🛡 audit.${e.phase}: ${e.passed ? "pass" : "block"} ${e.reason}${e.durationMs !== undefined ? ` (${e.durationMs}ms)` : ""}${RESET}`,
+      );
+      break;
+    case "interaction.nudge":
+      console.log(
+        `${e.ok ? DIM : RED}👋 nudge.${e.scene} ${e.targetId}: ${e.ok ? "ok" : "failed"} (${e.durationMs}ms)${RESET}`,
       );
       break;
     case "memory":

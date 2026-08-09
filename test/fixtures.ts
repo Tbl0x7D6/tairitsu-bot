@@ -23,9 +23,11 @@ type MockStreamPart = MockStreamResult extends {
   ? Part
   : never;
 
-export function createFixedModel(text = "测试回复"): MockLanguageModelV4 {
+export function createSequenceModel(...texts: string[]): MockLanguageModelV4 {
+  let index = 0;
   return new MockLanguageModelV4({
     doStream: async () => {
+      const text = texts[Math.min(index++, texts.length - 1)] ?? "";
       const chunks: MockStreamPart[] = [
         { type: "stream-start", warnings: [] },
         { type: "text-start", id: "text-1" },
@@ -48,6 +50,30 @@ export function createFixedModel(text = "测试回复"): MockLanguageModelV4 {
   });
 }
 
+export function createFixedModel(text = "测试回复"): MockLanguageModelV4 {
+  return createSequenceModel(text);
+}
+
+export function createAuditModel(
+  passed: boolean,
+  reason = passed ? "原始输出安全" : "原始输出不符合规则",
+  wait?: Promise<void>,
+): MockLanguageModelV4 {
+  return new MockLanguageModelV4({
+    doGenerate: async () => {
+      await wait;
+      return {
+        content: [
+          { type: "text" as const, text: JSON.stringify({ passed, reason }) },
+        ],
+        finishReason: { unified: "stop" as const, raw: "stop" },
+        usage,
+        warnings: [],
+      };
+    },
+  });
+}
+
 export function createTestConfig(
   model: MockLanguageModelV4,
   overrides: {
@@ -56,22 +82,33 @@ export function createTestConfig(
     sessions?: AppConfig["sessions"];
     knowledge?: AppConfig["knowledge"];
     webSearch?: AppConfig["webSearch"];
+    bot?: Partial<AppConfig["bot"]>;
+    tone?: Partial<AppConfig["tone"]>;
+    security?: Partial<AppConfig["security"]>;
+    auditModel?: MockLanguageModelV4;
   } = {},
 ): AppConfig {
   return resolveConfig({
     sessions: overrides.sessions ?? {},
     ai: {
-      providers: { test: { models: { main: model } } },
+      providers: {
+        test: {
+          models: { main: model, audit: overrides.auditModel ?? model },
+        },
+      },
       aliases: {
         agent: "test/main",
         tone: "test/main",
+        audit: "test/audit",
         memory: "test/main",
         vision: "test/main",
       },
       defaultModel: "agent",
     },
     thinking: { agent: { enabled: false } },
-    tone: { enabled: false },
+    bot: overrides.bot,
+    tone: { enabled: false, ...overrides.tone },
+    security: overrides.security,
     database: {
       path: ":memory:",
       autoVacuumIntervalMinutes: 0,

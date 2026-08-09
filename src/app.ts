@@ -15,6 +15,7 @@ import {
   isWrappableLanguageModel,
 } from "./obs/model-middleware.js";
 import { runAgent } from "./agent/runner.js";
+import { runOutputAudit } from "./agent/output-audit.js";
 import type { MutableAgentPhase } from "./agent/phase.js";
 import {
   runTonePassAndSend,
@@ -204,6 +205,7 @@ export class App {
   }): Promise<void> {
     const runId = randomUUID().slice(0, 8);
     const started = Date.now();
+    await this.sendTriggerNudge(o.scene, o.groupId, o.senderId, runId);
     // One official resource namespace is shared by fixed context and all tools in this run.
     const resources = new MessageResources();
     const prompt = await mergeMessages(
@@ -472,6 +474,54 @@ export class App {
     }
   }
 
+  /** Best-effort acknowledgement sent before any reply-producing work for a triggered run. */
+  private async sendTriggerNudge(
+    scene: Scene,
+    groupId: number | undefined,
+    senderId: number,
+    runId: string,
+  ): Promise<void> {
+    if (!this.config.bot.nudgeOnTrigger) return;
+    const started = Date.now();
+    try {
+      if (scene === "group") {
+        if (groupId == null) return;
+        await this.ctx.client.send_group_nudge({
+          group_id: groupId,
+          user_id: senderId,
+        });
+      } else {
+        await this.ctx.client.send_friend_nudge({
+          user_id: senderId,
+          is_self: false,
+        });
+      }
+      this.obs.emit({
+        type: "interaction.nudge",
+        runId,
+        scene,
+        targetId: senderId,
+        ok: true,
+        durationMs: Date.now() - started,
+      });
+    } catch (error) {
+      const message = (error as Error).message;
+      console.warn(
+        `[tairitsu] trigger nudge failed for ${scene} user ${senderId}:`,
+        message,
+      );
+      this.obs.emit({
+        type: "interaction.nudge",
+        runId,
+        scene,
+        targetId: senderId,
+        ok: false,
+        durationMs: Date.now() - started,
+        error: message,
+      });
+    }
+  }
+
   /** Current sender first, then other recent-window people by last appearance. */
   private recentPeople(
     history: ChatMessage[],
@@ -504,6 +554,12 @@ export class App {
   ): Promise<string> {
     const session = this.ctx.createSession(this.selfId, message);
     const tone = this.config.tone;
+    // Audit only the main agent's raw draft. Once approved, tone is trusted to adjust it safely.
+    if (
+      this.config.security.auditEnabled &&
+      !(await this.auditOutput(draft, runId))
+    )
+      return this.sendAuditBlockedFace(session, runId);
     // Trigger message plain text, fed to tone pass as context hint (resolve pronoun ambiguity).
     const triggerText = extractContent(message.segments);
 
@@ -527,9 +583,8 @@ export class App {
 
         try {
           if (useForward) {
-            // Forward mode: before tone runs, send a reply+@ notification (quoting trigger message + @ user,
-            // no body text). After tone finishes, pack all segments into a single forward (don't split lead).
-            // forwardSend callback includes fallback to segmented send on failure.
+            // Forward mode collects tone output, then sends the notification and forward card.
+            // forwardSend callback includes fallback to segmented send on transport failure.
             const r = await runTonePassAndForward({
               model: toneModel,
               draft,
@@ -580,7 +635,7 @@ export class App {
                 ),
             });
             if (r.ok) return r.text;
-            // Model stream failure (neither lead nor forward sent) → fallback: send raw draft, don't silently swallow.
+            // The raw draft already passed audit before tone started.
             return this.sendRawDraft(draft, session, runId);
           }
           const r = await runTonePassAndSend({
@@ -597,6 +652,7 @@ export class App {
             runId,
             quote: true,
           });
+          if (!r.ok) return this.sendRawDraft(draft, session, runId);
           return r.text;
         } catch (e) {
           console.warn(
@@ -607,8 +663,73 @@ export class App {
       }
     }
 
-    // Raw single send (tone disabled / model unavailable / fallback)
+    // Tone-disabled and fallback paths reuse the raw draft that already passed audit.
     return this.sendRawDraft(draft, session, runId);
+  }
+
+  /** Output audit is fail-closed: model, timeout, or schema errors all block delivery. */
+  private async auditOutput(output: string, runId: string): Promise<boolean> {
+    const config = this.config.security;
+    const started = Date.now();
+    try {
+      const model = this.ai.model(config.auditModel);
+      const result = await runOutputAudit({ model, output, config });
+      this.obs.emit({
+        type: "audit",
+        runId,
+        phase: "output",
+        passed: result.passed,
+        reason: result.reason,
+        model: config.auditModel,
+        usage: result.usage,
+        durationMs: result.durationMs,
+      });
+      return result.passed;
+    } catch (error) {
+      const message = (error as Error).message;
+      console.warn(`[tairitsu] output audit failed closed:`, message);
+      this.obs.emit({
+        type: "audit",
+        runId,
+        phase: "output",
+        passed: false,
+        reason: "审计服务异常，按失败关闭策略拦截",
+        model: config.auditModel,
+        durationMs: Date.now() - started,
+        error: message,
+      });
+      return false;
+    }
+  }
+
+  /** Replace a blocked reply with one configured QQ face segment. */
+  private async sendAuditBlockedFace(
+    session: ReturnType<Context["createSession"]>,
+    runId: string,
+  ): Promise<string> {
+    const faceId = this.config.security.auditBlockedFaceId;
+    const started = Date.now();
+    try {
+      await session.reply([seg.face(faceId)], { withQuote: true });
+      this.obs.emit({
+        type: "reply.send",
+        runId,
+        index: 0,
+        text: `[face:${faceId}]`,
+        ok: true,
+        durationMs: Date.now() - started,
+      });
+    } catch {
+      this.obs.emit({
+        type: "reply.send",
+        runId,
+        index: 0,
+        text: `[face:${faceId}]`,
+        ok: false,
+        durationMs: Date.now() - started,
+      });
+    }
+    return "";
   }
 
   /** Raw single send of draft (with quote), emits reply.send event. */

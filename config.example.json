@@ -54,7 +54,8 @@
   "bot": {
     "botName": "tairitsu",
     "privateChatEnabled": true,
-    "groupChatEnabled": true
+    "groupChatEnabled": true,
+    "nudgeOnTrigger": true
   },
   "agent": { "maxSteps": 32 },
   "tone": {
@@ -108,7 +109,13 @@
     "maxInjectChars": 8000,
     "maintenanceMaxSteps": 6
   },
-  "security": { "auditEnabled": false },
+  "security": {
+    "auditEnabled": true,
+    "auditModel": "audit",
+    "auditTimeoutMs": 15000,
+    "auditMaxOutputTokens": 128,
+    "auditBlockedFaceId": "32"
+  },
   "sandbox": {
     "image": "tairitsu-sandbox:latest",
     "resources": {

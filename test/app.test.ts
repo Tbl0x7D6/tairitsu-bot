@@ -8,8 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Memory } from "../src/memory/index.js";
 import { MEMORY_MAINTENANCE_PROMPT } from "../src/prompt/memory.js";
 import {
+  createAuditModel,
   createBotHarness,
   createFixedModel,
+  createSequenceModel,
   createTestConfig,
   FRIEND_ID,
   GROUP_ID,
@@ -135,6 +137,64 @@ describe("message trigger gates", () => {
     ]);
 
     await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(1));
+  });
+
+  it("nudges a friend before sending the triggered reply", async () => {
+    const model = createFixedModel();
+    const config = createTestConfig(model, {
+      bot: { nudgeOnTrigger: true },
+    });
+    const { ctx } = await harness({ model, config });
+
+    await ctx.mock.receiveFriend({ userId: FRIEND_ID }, [inseg.text("你好")]);
+    await vi.waitFor(() =>
+      expect(
+        ctx.mock.apiCalls.some(
+          (call) => call.endpoint === "send_private_message",
+        ),
+      ).toBe(true),
+    );
+
+    const endpoints = ctx.mock.apiCalls.map((call) => call.endpoint);
+    expect(endpoints.indexOf("send_friend_nudge")).toBeLessThan(
+      endpoints.indexOf("send_private_message"),
+    );
+    expect(
+      ctx.mock.apiCalls.find((call) => call.endpoint === "send_friend_nudge")
+        ?.params,
+    ).toEqual({ user_id: FRIEND_ID, is_self: false });
+  });
+
+  it("nudges the group sender, but never nudges a non-triggering group message", async () => {
+    const model = createFixedModel();
+    const config = createTestConfig(model, {
+      bot: { nudgeOnTrigger: true },
+    });
+    const { ctx } = await harness({ model, config });
+
+    await ctx.mock.receiveGroup({ groupId: GROUP_ID, userId: MEMBER_ID }, [
+      inseg.text("普通群聊"),
+    ]);
+    expect(
+      ctx.mock.apiCalls.some((call) => call.endpoint === "send_group_nudge"),
+    ).toBe(false);
+
+    await ctx.mock.receiveGroup({ groupId: GROUP_ID, userId: MEMBER_ID }, [
+      inseg.mention(SELF_ID, "test-bot"),
+      inseg.text("在吗"),
+    ]);
+    await vi.waitFor(() =>
+      expect(
+        ctx.mock.apiCalls.some(
+          (call) => call.endpoint === "send_group_message",
+        ),
+      ).toBe(true),
+    );
+
+    expect(
+      ctx.mock.apiCalls.find((call) => call.endpoint === "send_group_nudge")
+        ?.params,
+    ).toEqual({ group_id: GROUP_ID, user_id: MEMBER_ID });
   });
 
   it("runs the agent when replying to the bot in a group", async () => {
@@ -310,6 +370,143 @@ describe("message trigger gates", () => {
 
     await flushEventQueue();
     expect(model.doStreamCalls).toHaveLength(0);
+  });
+});
+
+describe("output audit gate", () => {
+  it("audits the raw draft before tone starts, then trusts tone output", async () => {
+    let releaseAudit!: () => void;
+    const auditWait = new Promise<void>((resolve) => {
+      releaseAudit = resolve;
+    });
+    const model = createSequenceModel("原始安全回复", "tone 改写回复");
+    const auditModel = createAuditModel(true, "通过", auditWait);
+    const config = createTestConfig(model, {
+      auditModel,
+      tone: { enabled: true, minSegmentGapMs: 0 },
+      security: { auditEnabled: true },
+    });
+    const { ctx, obs } = await harness({ model, config });
+
+    const processing = ctx.mock.receiveFriend({ userId: FRIEND_ID }, [
+      inseg.text("请回复"),
+    ]);
+    await vi.waitFor(() => expect(auditModel.doGenerateCalls).toHaveLength(1));
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(
+      ctx.mock.apiCalls.some(
+        (call) => call.endpoint === "send_private_message",
+      ),
+    ).toBe(false);
+
+    releaseAudit();
+    await processing;
+    await vi.waitFor(() =>
+      expect(
+        ctx.mock.apiCalls.filter(
+          (call) => call.endpoint === "send_private_message",
+        ),
+      ).toHaveLength(1),
+    );
+    const sent = JSON.stringify(
+      ctx.mock.apiCalls.find((call) => call.endpoint === "send_private_message")
+        ?.params,
+    );
+    expect(sent).toContain("tone 改写回复");
+    expect(sent).not.toContain("原始安全回复");
+    expect(sent).not.toContain('"type":"face"');
+
+    const events = obs.listRuns()[0]?.events ?? [];
+    const auditEvent = events.find((event) => event.type === "audit");
+    const toneStart = events.find((event) => event.type === "tone.start");
+    expect(auditEvent).toMatchObject({
+      phase: "output",
+      passed: true,
+      reason: "通过",
+    });
+    expect(auditEvent!.seq).toBeLessThan(toneStart!.seq);
+    const auditPrompt = JSON.stringify(auditModel.doGenerateCalls[0]?.prompt);
+    expect(auditPrompt).toContain("原始安全回复");
+    expect(auditPrompt).not.toContain("tone 改写回复");
+  });
+
+  it("blocks a rejected raw draft before tone and sends only the configured QQ face", async () => {
+    const model = createSequenceModel("有害原始输出", "不应生成的 tone 文本");
+    const auditModel = createAuditModel(false, "原始输出有害");
+    const config = createTestConfig(model, {
+      auditModel,
+      tone: { enabled: true, minSegmentGapMs: 0 },
+      security: {
+        auditEnabled: true,
+        auditBlockedFaceId: "66",
+      },
+    });
+    const { ctx, obs } = await harness({ model, config });
+
+    await ctx.mock.receiveFriend({ userId: FRIEND_ID }, [inseg.text("请回复")]);
+    await vi.waitFor(() =>
+      expect(
+        ctx.mock.apiCalls.filter(
+          (call) => call.endpoint === "send_private_message",
+        ),
+      ).toHaveLength(1),
+    );
+
+    const sent = JSON.stringify(
+      ctx.mock.apiCalls.find((call) => call.endpoint === "send_private_message")
+        ?.params,
+    );
+    expect(sent).toContain('"type":"face"');
+    expect(sent).toContain('"face_id":"66"');
+    expect(sent).not.toContain("有害原始输出");
+    expect(sent).not.toContain("不应生成的 tone 文本");
+    expect(model.doStreamCalls).toHaveLength(1);
+    expect(
+      obs.listRuns()[0]?.events.find((event) => event.type === "audit"),
+    ).toMatchObject({
+      phase: "output",
+      passed: false,
+      reason: "原始输出有害",
+    });
+  });
+
+  it("fails closed when the raw-output audit agent errors", async () => {
+    const model = createFixedModel("未经审计的原始回复");
+    const auditModel = createAuditModel(true);
+    auditModel.doGenerate = async () => {
+      throw new Error("audit unavailable");
+    };
+    const config = createTestConfig(model, {
+      auditModel,
+      tone: { enabled: false },
+      security: {
+        auditEnabled: true,
+        auditBlockedFaceId: "27",
+      },
+    });
+    const { ctx, obs } = await harness({ model, config });
+
+    await ctx.mock.receiveFriend({ userId: FRIEND_ID }, [inseg.text("测试")]);
+    await vi.waitFor(() =>
+      expect(
+        ctx.mock.apiCalls.filter(
+          (call) => call.endpoint === "send_private_message",
+        ),
+      ).toHaveLength(1),
+    );
+
+    const sent = JSON.stringify(
+      ctx.mock.apiCalls.find((call) => call.endpoint === "send_private_message")
+        ?.params,
+    );
+    expect(sent).toContain('"face_id":"27"');
+    expect(sent).not.toContain("未经审计的原始回复");
+    expect(
+      obs.listRuns()[0]?.events.find((event) => event.type === "audit"),
+    ).toMatchObject({
+      passed: false,
+      error: "audit unavailable",
+    });
   });
 });
 

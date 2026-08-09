@@ -50,6 +50,8 @@ export interface BotConfig {
   botName: string;
   privateChatEnabled: boolean;
   groupChatEnabled: boolean;
+  /** Send a Milky nudge to the triggering user before starting an agent run. */
+  nudgeOnTrigger: boolean;
 }
 
 export interface AgentConfig {
@@ -153,7 +155,16 @@ export interface MemoryConfig {
 }
 
 export interface SecurityConfig {
+  /** Gate every final output with the asynchronous output-audit agent. */
   auditEnabled: boolean;
+  /** Model alias used by the output-audit agent. */
+  auditModel: string;
+  /** Total deadline for one output-audit call. */
+  auditTimeoutMs: number;
+  /** Output cap for the small structured audit result. */
+  auditMaxOutputTokens: number;
+  /** QQ face ID sent (with a quote) when output is blocked or audit fails. */
+  auditBlockedFaceId: string;
 }
 
 /**
@@ -240,6 +251,7 @@ const DEFAULTS = {
     botName: "tairitsu",
     privateChatEnabled: true,
     groupChatEnabled: true,
+    nudgeOnTrigger: false,
   },
   agent: { maxSteps: 16 },
   tone: {
@@ -284,7 +296,13 @@ const DEFAULTS = {
     maxInjectChars: 8_000,
     maintenanceMaxSteps: 6,
   },
-  security: { auditEnabled: false },
+  security: {
+    auditEnabled: false,
+    auditModel: "audit",
+    auditTimeoutMs: 15_000,
+    auditMaxOutputTokens: 128,
+    auditBlockedFaceId: "32",
+  },
   sandbox: {
     image: "tairitsu-sandbox:latest",
     resources: { memoryMb: 1536, disableSwap: true, cpus: 1, pidsLimit: 256 },
@@ -371,6 +389,11 @@ export function resolveConfig(raw: RawConfig): AppConfig {
       raw.memory?.maintenanceMaxSteps ?? DEFAULTS.memory.maintenanceMaxSteps,
   };
   validateMemoryConfig(memory);
+  const security: SecurityConfig = {
+    ...DEFAULTS.security,
+    ...raw.security,
+  };
+  validateSecurityConfig(security);
   const obs: ObsConfig = { ...DEFAULTS.obs, ...raw.obs };
   if (!database.path.trim())
     throw new Error("config.json: database.path must not be empty");
@@ -422,7 +445,7 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     knowledge,
     webSearch,
     memory,
-    security: { ...DEFAULTS.security, ...raw.security },
+    security,
     sandbox: {
       image: DEFAULTS.sandbox.image,
       ...raw.sandbox,
@@ -440,6 +463,26 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     },
     obs,
   };
+}
+
+function validateSecurityConfig(config: SecurityConfig): void {
+  if (!config.auditModel.trim())
+    throw new Error("config.json: security.auditModel must not be empty");
+  if (!Number.isInteger(config.auditTimeoutMs) || config.auditTimeoutMs < 1)
+    throw new Error(
+      "config.json: security.auditTimeoutMs must be a positive integer",
+    );
+  if (
+    !Number.isInteger(config.auditMaxOutputTokens) ||
+    config.auditMaxOutputTokens < 1
+  )
+    throw new Error(
+      "config.json: security.auditMaxOutputTokens must be a positive integer",
+    );
+  if (!config.auditBlockedFaceId.trim())
+    throw new Error(
+      "config.json: security.auditBlockedFaceId must not be empty",
+    );
 }
 
 function validateMemoryConfig(config: MemoryConfig): void {

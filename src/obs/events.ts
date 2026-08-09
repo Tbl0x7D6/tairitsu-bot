@@ -139,6 +139,19 @@ export type ObsEvent =
       phase: "input" | "output";
       passed: boolean;
       reason: string;
+      model?: string;
+      durationMs?: number;
+      usage?: { inputTokens: number; outputTokens: number };
+      error?: string;
+    })
+  | (Base & {
+      /** Milky nudge sent to the user who triggered this run. */
+      type: "interaction.nudge";
+      scene: "group" | "friend";
+      targetId: number;
+      ok: boolean;
+      durationMs: number;
+      error?: string;
     })
   | (Base & { type: "reply"; scene: Scene; peerId: number; text: string })
   | (Base & {
