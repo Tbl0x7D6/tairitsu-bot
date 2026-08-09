@@ -18,6 +18,16 @@ interface PatchContext {
   visibilitySessionKey: string;
 }
 
+function isVisibleInSession(
+  visibilitySessionKey: string,
+  currentSessionKey: string,
+): boolean {
+  return (
+    visibilitySessionKey === GLOBAL_VISIBILITY ||
+    visibilitySessionKey === currentSessionKey
+  );
+}
+
 function toItem(row: {
   id: number;
   owner_type: string;
@@ -144,7 +154,12 @@ export class MemoryStore {
 
         const existing = await transaction
           .selectFrom("memory_items")
-          .select(["owner_type", "owner_key", "pinned"])
+          .select([
+            "owner_type",
+            "owner_key",
+            "pinned",
+            "visibility_session_key",
+          ])
           .where("id", "=", operation.id)
           .executeTakeFirst();
         if (!existing)
@@ -155,6 +170,15 @@ export class MemoryStore {
         )
           throw new Error(
             `memory item ${operation.id} belongs to another owner`,
+          );
+        if (
+          !isVisibleInSession(
+            existing.visibility_session_key,
+            context.visibilitySessionKey,
+          )
+        )
+          throw new Error(
+            `memory item ${operation.id} belongs to another session`,
           );
         if (Boolean(existing.pinned))
           throw new Error(`memory item ${operation.id} is pinned`);
@@ -200,6 +224,114 @@ export class MemoryStore {
       ).map(toItem);
       return { changed, items };
     });
+  }
+
+  /**
+   * Apply a human-confirmed command edit. Adds and updates become pinned so the
+   * background maintenance agent cannot silently overwrite them later.
+   */
+  async patchOwnerManually(
+    ownerType: MemoryOwnerType,
+    ownerKey: string,
+    operations: MemoryEditOperation[],
+    context: PatchContext,
+  ): Promise<MemoryPatchResult> {
+    const maxItems =
+      ownerType === "person"
+        ? this.config.maxItemsPerPerson
+        : this.config.maxItemsPerSession;
+    const changed = await this.db.transaction().execute(async (transaction) => {
+      let countChanged = 0;
+      for (const operation of operations) {
+        if (operation.op === "add") {
+          const content = operation.content.trim();
+          if (!content) continue;
+          const result = await transaction
+            .insertInto("memory_items")
+            .values({
+              owner_type: ownerType,
+              owner_key: ownerKey,
+              content,
+              source_session_key: context.sourceSessionKey,
+              source_message_seq: context.sourceMessageSeq,
+              visibility_session_key: context.visibilitySessionKey,
+              pinned: 1,
+              created_at: Date.now(),
+              updated_at: Date.now(),
+            })
+            .onConflict((conflict) => conflict.doNothing())
+            .executeTakeFirst();
+          countChanged += Number(result.numInsertedOrUpdatedRows ?? 0);
+          continue;
+        }
+
+        const existing = await transaction
+          .selectFrom("memory_items")
+          .select(["owner_type", "owner_key", "visibility_session_key"])
+          .where("id", "=", operation.id)
+          .executeTakeFirst();
+        if (!existing)
+          throw new Error(`memory item ${operation.id} does not exist`);
+        if (
+          existing.owner_type !== ownerType ||
+          existing.owner_key !== ownerKey
+        )
+          throw new Error(
+            `memory item ${operation.id} belongs to another owner`,
+          );
+        if (
+          !isVisibleInSession(
+            existing.visibility_session_key,
+            context.visibilitySessionKey,
+          )
+        )
+          throw new Error(
+            `memory item ${operation.id} belongs to another session`,
+          );
+
+        if (operation.op === "update") {
+          const content = operation.content.trim();
+          if (!content) throw new Error("memory content must not be empty");
+          const result = await transaction
+            .updateTable("memory_items")
+            .set({
+              content,
+              pinned: 1,
+              source_session_key: context.sourceSessionKey,
+              source_message_seq: context.sourceMessageSeq,
+              updated_at: Date.now(),
+            })
+            .where("id", "=", operation.id)
+            .executeTakeFirst();
+          countChanged += Number(result.numUpdatedRows);
+        } else {
+          const result = await transaction
+            .deleteFrom("memory_items")
+            .where("id", "=", operation.id)
+            .executeTakeFirst();
+          countChanged += Number(result.numDeletedRows);
+        }
+      }
+
+      const count = await transaction
+        .selectFrom("memory_items")
+        .select(({ fn }) => fn.countAll<number>().as("count"))
+        .where("owner_type", "=", ownerType)
+        .where("owner_key", "=", ownerKey)
+        .executeTakeFirstOrThrow();
+      if (Number(count.count) > maxItems)
+        throw new Error(
+          `${ownerType} memory limit exceeded (${maxItems}); delete or merge old items first`,
+        );
+      return countChanged;
+    });
+
+    return {
+      changed,
+      items: await this.readOwner(ownerType, ownerKey, {
+        visibilitySessionKey: context.visibilitySessionKey,
+      }),
+    };
   }
 
   async listOwners(ownerType?: MemoryOwnerType): Promise<MemoryOwnerEntry[]> {

@@ -41,6 +41,7 @@ import {
   hasText,
   isReplyToBot,
 } from "./util/segments.js";
+import { isBotCommandMessage } from "./commands/memory.js";
 
 type Msg = milky.IncomingMessage;
 
@@ -100,6 +101,9 @@ export class App {
     const message = event.data;
     if (message.message_scene === "temp") return; // temporary sessions not supported
     if (message.sender_id === this.selfId) return;
+    // Fraq's Router owns deterministic commands. Keep them out of chat history,
+    // the LLM run, output audit, tone pass, and background memory maintenance.
+    if (isBotCommandMessage(message, this.selfId)) return;
 
     const scene: Scene = message.message_scene;
     const peerId = message.peer_id;

@@ -3,6 +3,7 @@ import AiPlugin from "@fraqjs/plugin-ai";
 import HonoPlugin from "@fraqjs/plugin-hono";
 import KyselyPlugin from "@fraqjs/plugin-kysely";
 import MessageStorePlugin from "@fraqjs/plugin-message-store";
+import TakumiPlugin from "@fraqjs/plugin-takumi";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AppConfig } from "./config.js";
@@ -10,6 +11,7 @@ import { createObs, ObsHttpPlugin, type Obs } from "./obs/index.js";
 import { App } from "./app.js";
 import { MemoryPlugin, MemorySchemaPlugin } from "./memory/plugin.js";
 import { OutgoingMessageStorePlugin } from "./message-store/outbox-plugin.js";
+import { registerMemoryCommands } from "./commands/memory.js";
 
 /**
  * Wire a Fraq Context into a complete bot. Plugin startup initializes AI and the SQLite schema
@@ -41,12 +43,20 @@ export async function startBot(
     ctx.install(OutgoingMessageStorePlugin);
   }
   if (config.memory.enabled) {
+    ctx.install(TakumiPlugin, {
+      loadBuiltinFonts: true,
+      onFontRegisterConflict: "warn-and-ignore",
+    });
     ctx.install(MemorySchemaPlugin);
     ctx.install(MemoryPlugin, {
       config: config.memory,
       onReady: (memory) => app.setMemory(memory),
     });
   }
+  registerMemoryCommands(ctx, {
+    config,
+    getMemory: () => app.memorySystem,
+  });
   if (config.obs.enabled && config.obs.port > 0) {
     ctx.install(HonoPlugin, {
       host: config.obs.bind,

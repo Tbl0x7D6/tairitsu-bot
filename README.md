@@ -204,6 +204,20 @@ When `security.auditEnabled` is enabled, the main agent's raw draft is passed to
 - `src/memory/` stores explicit long-term items owned by either a person (`qq:<id>`) or a group session (`group:<id>`). After the normal reply is delivered, the same main Agent continues with a fixed maintenance prompt; execute-time guards allow only memory tools in that phase. Group memory is injected first, followed by memory for people present in the recent context window.
 - Tool calls, model messages, and other agent-internal history belong to the observability store under `data/obs/`; they are not written to MessageStore.
 
+### Group memory commands
+
+Group members can inspect and edit their own memories that are visible in the current group:
+
+```text
+#help
+#memory
+#memory add <content>
+#memory update <id> <content>
+#memory delete <id>
+```
+
+QQ group owners/admins and IDs listed in `sessions.<groupId>.admins` can manage the current group's shared memory with the equivalent `#group-memory` commands. Add and update operations always pass through an isolated, tool-free audit using `security.auditModel`; audit rejection, timeout, malformed output, or a missing model alias fails closed without changing memory. Delete operations are immediate and do not call the audit model. Command-authored content is pinned so background memory maintenance cannot overwrite it. List output is rendered with `@fraqjs/plugin-takumi` and falls back to text if rendering fails.
+
 ## Modules
 
 | Module               | Purpose                                                         |

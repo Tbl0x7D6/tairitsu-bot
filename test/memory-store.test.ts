@@ -222,6 +222,60 @@ describe("active memory item store", () => {
     ).rejects.toThrow("pinned");
   });
 
+  it("pins manual edits and confines them to the visible session", async () => {
+    const { store } = await openStore();
+    const groupA = {
+      sourceSessionKey: "group:100",
+      sourceMessageSeq: 10,
+      visibilitySessionKey: "group:100",
+    };
+    const added = await store.patchOwnerManually(
+      "person",
+      "qq:42",
+      [{ op: "add", content: "用户确认的偏好" }],
+      groupA,
+    );
+    expect(added.changed).toBe(1);
+    expect(added.items[0]).toMatchObject({
+      content: "用户确认的偏好",
+      pinned: true,
+      sourceSessionKey: "group:100",
+      sourceMessageSeq: 10,
+      visibilitySessionKey: "group:100",
+    });
+
+    const id = added.items[0].id;
+    await expect(
+      store.patchOwner(
+        "person",
+        "qq:42",
+        [{ op: "update", id, content: "后台尝试覆盖" }],
+        groupA,
+      ),
+    ).rejects.toThrow("pinned");
+
+    const updated = await store.patchOwnerManually(
+      "person",
+      "qq:42",
+      [{ op: "update", id, content: "用户再次确认的偏好" }],
+      { ...groupA, sourceMessageSeq: 11 },
+    );
+    expect(updated.items[0]).toMatchObject({
+      content: "用户再次确认的偏好",
+      pinned: true,
+      sourceMessageSeq: 11,
+    });
+
+    await expect(
+      store.patchOwnerManually("person", "qq:42", [{ op: "delete", id }], {
+        sourceSessionKey: "group:200",
+        sourceMessageSeq: 12,
+        visibilitySessionKey: "group:200",
+      }),
+    ).rejects.toThrow("another session");
+    expect(await store.readOwner("person", "qq:42")).toHaveLength(1);
+  });
+
   it("rolls back a patch that exceeds the configured owner limit", async () => {
     const { store } = await openStore(1);
     const context = {

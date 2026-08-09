@@ -75,6 +75,56 @@ export class Memory {
     });
   }
 
+  readPersonForGroup(personId: number, peerId: number) {
+    return this.deps.store.readOwner("person", personOwnerKey(personId), {
+      visibilitySessionKey: groupSessionKey(peerId),
+    });
+  }
+
+  readSessionForGroup(peerId: number) {
+    const sessionKey = groupSessionKey(peerId);
+    return this.deps.store.readOwner("session", sessionKey, {
+      visibilitySessionKey: sessionKey,
+    });
+  }
+
+  editPersonManually(o: {
+    personId: number;
+    peerId: number;
+    triggerSeq: number;
+    operations: MemoryEditOperation[];
+  }): Promise<MemoryPatchResult> {
+    const sessionKey = groupSessionKey(o.peerId);
+    return this.deps.store.patchOwnerManually(
+      "person",
+      personOwnerKey(o.personId),
+      o.operations,
+      {
+        sourceSessionKey: sessionKey,
+        sourceMessageSeq: o.triggerSeq,
+        visibilitySessionKey: sessionKey,
+      },
+    );
+  }
+
+  editSessionManually(o: {
+    peerId: number;
+    triggerSeq: number;
+    operations: MemoryEditOperation[];
+  }): Promise<MemoryPatchResult> {
+    const sessionKey = groupSessionKey(o.peerId);
+    return this.deps.store.patchOwnerManually(
+      "session",
+      sessionKey,
+      o.operations,
+      {
+        sourceSessionKey: sessionKey,
+        sourceMessageSeq: o.triggerSeq,
+        visibilitySessionKey: sessionKey,
+      },
+    );
+  }
+
   /** Serialize maintenance for one QQ peer without blocking unrelated sessions. */
   enqueueMaintenance(peerId: number, task: () => Promise<void>): Promise<void> {
     const previous = this.tails.get(peerId) ?? Promise.resolve();

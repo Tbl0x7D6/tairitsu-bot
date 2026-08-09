@@ -29,6 +29,9 @@ importers:
       '@fraqjs/plugin-message-store':
         specifier: 0.3.1
         version: 0.3.1(@fraqjs/fraq@0.14.0)(@fraqjs/plugin-kysely@0.3.0(@fraqjs/fraq@0.14.0))
+      '@fraqjs/plugin-takumi':
+        specifier: 0.4.1
+        version: 0.4.1(@fraqjs/fraq@0.14.0)(csstype@3.2.3)(react@19.2.8)
       '@hono/node-server':
         specifier: 2.0.10
         version: 2.0.10(hono@4.12.31)
@@ -44,6 +47,9 @@ importers:
       kysely:
         specifier: ^0.29.4
         version: 0.29.4
+      react:
+        specifier: ^19.2.8
+        version: 19.2.8
       tar-stream:
         specifier: ^3.2.0
         version: 3.2.0
@@ -60,6 +66,9 @@ importers:
       '@types/node':
         specifier: ^26.0.1
         version: 26.0.1
+      '@types/react':
+        specifier: ^19.2.18
+        version: 19.2.18
       '@types/tar-stream':
         specifier: ^3.1.4
         version: 3.1.4
@@ -355,6 +364,15 @@ packages:
     peerDependencies:
       '@fraqjs/fraq': ^0.14.0
 
+  '@fraqjs/plugin-takumi@0.4.1':
+    resolution: {integrity: sha512-yrRH5dJ3b1mc3+2cChWKuZtXzM47K9/5hwLPoA9NcTC36wsenTokt4Ye5ITBxOEzh087GBwlNyfASyyLFjYcQA==}
+    peerDependencies:
+      '@fraqjs/fraq': ^0.14.0
+      react: ^19.0.0
+
+  '@fraqjs/takumi-builtin-fonts@1.0.0':
+    resolution: {integrity: sha512-NOZnB9RpWQd7TQNYaAD+ZYYfCXTDOMkQ1rdj1WNSGRl647SwHMXcIhDpjrSjvLGsmIEDXAbRGWCG+Pk/UMPW0g==}
+
   '@grpc/grpc-js@1.14.4':
     resolution: {integrity: sha512-k9Dj3DV/itK9D06Y8f190Qgop7/Ui+D0njFV3LHMPwPT75DpXLQohE9Wmz0QElrJnzsjB7KPWiKJbOl7IPDArQ==}
     engines: {node: '>=12.10.0'}
@@ -518,6 +536,79 @@ packages:
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
 
+  '@takumi-rs/core-darwin-arm64@2.6.0':
+    resolution: {integrity: sha512-lge/JPYUPvE8wzr31sWzHhh0/HThQ9eBgZo8xDO6qOl14cgXpRFyyd2lMiqXlECVPkfTiW5rPB89CeDvw9cFJw==}
+    engines: {node: '>=18'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@takumi-rs/core-darwin-x64@2.6.0':
+    resolution: {integrity: sha512-04lHzIqJomOq2Rci2KUzRd03THwo/X4BiPMA/T082Dt2s5Dupi47ck/RJUuJRKEytXPlY3vsIlojdiEFfuQyjw==}
+    engines: {node: '>=18'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@takumi-rs/core-linux-arm64-gnu@2.6.0':
+    resolution: {integrity: sha512-DAuv4+ZdC1kZopDIOTUcfEk+io4BusRU+rnCXLi8b51sydTzS+u8oSdceklgeKIrsRlA7io1iHRQKrb/0+bARA==}
+    engines: {node: '>=18'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@takumi-rs/core-linux-arm64-musl@2.6.0':
+    resolution: {integrity: sha512-Fy7QDbGfl10fOVWr2fVuxhYDm0/SvvLStohTgwO2Byd3XTbQ5OnzMEZ/SCt8lz6XbxnYGlKoGtKMqbdUWhORHQ==}
+    engines: {node: '>=18'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@takumi-rs/core-linux-x64-gnu@2.6.0':
+    resolution: {integrity: sha512-hoW6/COhakjBVyNcGt2qmxWZYP48nS+xoUAczae+Nb1GuwN5LYkWmq6HnILniKNAONwqIaxdSEA0P4aKk24b6Q==}
+    engines: {node: '>=18'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@takumi-rs/core-linux-x64-musl@2.6.0':
+    resolution: {integrity: sha512-N7r+2zcnh6mxD9OXv7kJC/VaKQ5sV+9XlinMK//PbpyR+FSrQiTgN61GofuWwnUSQa7xtue9rIoetE6Cpkevcg==}
+    engines: {node: '>=18'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@takumi-rs/core-win32-arm64-msvc@2.6.0':
+    resolution: {integrity: sha512-MwjehFLK3QlD2uf3jTe1Jau6Dogre8wJTzn3ILFhON3W3e0l0w3qO5ICWl+teqd1v9dW6m1EcTaitwkjMskLwg==}
+    engines: {node: '>=18'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@takumi-rs/core-win32-x64-msvc@2.6.0':
+    resolution: {integrity: sha512-xOfGHUKWwYlBe/OOAwmMISRovBuPy3K2puBwAnD/5q9sVJ+JMQDRnmTplzsj4CByqL10Nlw6M/A5H4IMqzN16w==}
+    engines: {node: '>=18'}
+    cpu: [x64]
+    os: [win32]
+
+  '@takumi-rs/core@2.6.0':
+    resolution: {integrity: sha512-UkTLbGglBCvBt3Jf0576KzoxIiMfRrRPeiUFoA/sAsNLp4ItxI2sB/Q0R39gi/BqBbUFbJ/qfU/Am5f1/I5o1A==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      csstype: '*'
+    peerDependenciesMeta:
+      csstype:
+        optional: true
+
+  '@takumi-rs/helpers@2.6.0':
+    resolution: {integrity: sha512-nvdPW1D61BtAymlucwxYVbEdw7MNI1oq3iJ5mnqIR31U8Cz0VjNX6ikN+mr01PXofMwZMsJvM31/U0ZeB9nlSw==}
+    engines: {node: '>=18'}
+    peerDependencies:
+      preact: ^10.0.0
+      react: ^18.0.0 || ^19.0.0
+    peerDependenciesMeta:
+      preact:
+        optional: true
+      react:
+        optional: true
+
   '@tybys/wasm-util@0.10.3':
     resolution: {integrity: sha512-F3fo1MYrRJYL3zER0OUOmkutjr1Vp23m7OsSgp7nq4SP6OqX6C/56XFIPAl5bt3zaBRjmW7SGz3u/6LwFpYcOg==}
 
@@ -541,6 +632,9 @@ packages:
 
   '@types/node@26.0.1':
     resolution: {integrity: sha512-fc3KiUoBt6kie0N9bIW3E47vZsuaMf0PM2AaUpLCLT0s/LvX1nxAim6Fc049cNxODPpGm6qRAuUOB86SkRuPQw==}
+
+  '@types/react@19.2.18':
+    resolution: {integrity: sha512-AnzbBERsrLKtk2XSfTbYRLjQPdy116Sty4q+T+Bp3IC4l6jNBvreVPAHmpq9qhXQM7CXZPjLVmGMw9sy+hxQ3w==}
 
   '@types/ssh2@1.15.5':
     resolution: {integrity: sha512-N1ASjp/nXH3ovBHddRJpli4ozpk6UdDYIX4RJWFa9L1YKnzdhTlVmiGHm4DZnj/jLbqZpes4aeR30EFGQtvhQQ==}
@@ -714,6 +808,9 @@ packages:
   cpu-features@0.0.10:
     resolution: {integrity: sha512-9IkYqtX3YHPCzoVg1Py+o9057a3i0fp7S530UWokCSaFVTc7CwXPRiOjRjBQQ18ZCNafx78YfnG+HALxtVmOGA==}
     engines: {node: '>=10.0.0'}
+
+  csstype@3.2.3:
+    resolution: {integrity: sha512-z1HGKcYy2xA8AGQfwrn0PAy+PB7X/GSj3UVJW9qKyn43xWa+gl5nXmU4qqLMRzWVLFC8KusUX8T/0kCiOYpAIQ==}
 
   debug@4.4.3:
     resolution: {integrity: sha512-RGwwWnwQvkVfavKVt22FGLw+xYSdzARwm0ru6DhTVA3umU5hZc28V3kO4stgYryrTlLpuvgI9GiijltAjNbcqA==}
@@ -1012,6 +1109,10 @@ packages:
 
   pump@3.0.4:
     resolution: {integrity: sha512-VS7sjc6KR7e1ukRFhQSY5LM2uBWAUPiOPa/A3mkKmiMwSmRFUITt0xuj+/lesgnCv+dPIEYlkzrcyXgquIHMcA==}
+
+  react@19.2.8:
+    resolution: {integrity: sha512-PWaYA1L/q9u2u7xYQi+Y3L3Yfnie7XyLeaJICV1MGD6LprsBxcAqGjYyr0eY3p+QdsA+x/Irkt4Qif8D63+Sbw==}
+    engines: {node: '>=0.10.0'}
 
   readable-stream@3.6.2:
     resolution: {integrity: sha512-9u/sniCrY3D5WdsERHzHE4G2YCXqoG5FTHUiCC4SIbr6XcLZBY05ya9EKjYek9O5xOAwjGq+1JdGBAS7Q9ScoA==}
@@ -1527,6 +1628,19 @@ snapshots:
     dependencies:
       '@fraqjs/fraq': 0.14.0
 
+  '@fraqjs/plugin-takumi@0.4.1(@fraqjs/fraq@0.14.0)(csstype@3.2.3)(react@19.2.8)':
+    dependencies:
+      '@fraqjs/fraq': 0.14.0
+      '@fraqjs/takumi-builtin-fonts': 1.0.0
+      '@takumi-rs/core': 2.6.0(csstype@3.2.3)(react@19.2.8)
+      '@takumi-rs/helpers': 2.6.0(react@19.2.8)
+      react: 19.2.8
+    transitivePeerDependencies:
+      - csstype
+      - preact
+
+  '@fraqjs/takumi-builtin-fonts@1.0.0': {}
+
   '@grpc/grpc-js@1.14.4':
     dependencies:
       '@grpc/proto-loader': 0.8.1
@@ -1636,6 +1750,51 @@ snapshots:
 
   '@standard-schema/spec@1.1.0': {}
 
+  '@takumi-rs/core-darwin-arm64@2.6.0':
+    optional: true
+
+  '@takumi-rs/core-darwin-x64@2.6.0':
+    optional: true
+
+  '@takumi-rs/core-linux-arm64-gnu@2.6.0':
+    optional: true
+
+  '@takumi-rs/core-linux-arm64-musl@2.6.0':
+    optional: true
+
+  '@takumi-rs/core-linux-x64-gnu@2.6.0':
+    optional: true
+
+  '@takumi-rs/core-linux-x64-musl@2.6.0':
+    optional: true
+
+  '@takumi-rs/core-win32-arm64-msvc@2.6.0':
+    optional: true
+
+  '@takumi-rs/core-win32-x64-msvc@2.6.0':
+    optional: true
+
+  '@takumi-rs/core@2.6.0(csstype@3.2.3)(react@19.2.8)':
+    dependencies:
+      '@takumi-rs/helpers': 2.6.0(react@19.2.8)
+    optionalDependencies:
+      '@takumi-rs/core-darwin-arm64': 2.6.0
+      '@takumi-rs/core-darwin-x64': 2.6.0
+      '@takumi-rs/core-linux-arm64-gnu': 2.6.0
+      '@takumi-rs/core-linux-arm64-musl': 2.6.0
+      '@takumi-rs/core-linux-x64-gnu': 2.6.0
+      '@takumi-rs/core-linux-x64-musl': 2.6.0
+      '@takumi-rs/core-win32-arm64-msvc': 2.6.0
+      '@takumi-rs/core-win32-x64-msvc': 2.6.0
+      csstype: 3.2.3
+    transitivePeerDependencies:
+      - preact
+      - react
+
+  '@takumi-rs/helpers@2.6.0(react@19.2.8)':
+    optionalDependencies:
+      react: 19.2.8
+
   '@tybys/wasm-util@0.10.3':
     dependencies:
       tslib: 2.8.1
@@ -1668,6 +1827,10 @@ snapshots:
   '@types/node@26.0.1':
     dependencies:
       undici-types: 8.3.0
+
+  '@types/react@19.2.18':
+    dependencies:
+      csstype: 3.2.3
 
   '@types/ssh2@1.15.5':
     dependencies:
@@ -1836,6 +1999,8 @@ snapshots:
       buildcheck: 0.0.7
       nan: 2.28.0
     optional: true
+
+  csstype@3.2.3: {}
 
   debug@4.4.3:
     dependencies:
@@ -2119,6 +2284,8 @@ snapshots:
     dependencies:
       end-of-stream: 1.4.5
       once: 1.4.0
+
+  react@19.2.8: {}
 
   readable-stream@3.6.2:
     dependencies:
