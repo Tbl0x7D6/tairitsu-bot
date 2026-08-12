@@ -8,7 +8,10 @@ import type { Context as HonoContext } from "hono";
 import { streamSSE, type SSEStreamingApi } from "hono/streaming";
 import { z } from "zod";
 import type { Memory } from "../memory/index.js";
-import type { MemoryOwnerType } from "../memory/types.js";
+import {
+  MemoryRevisionConflictError,
+  type MemoryOwnerType,
+} from "../memory/types.js";
 import type { Obs } from "./bus.js";
 import type { ObsEvent, ObsRun } from "./events.js";
 
@@ -275,8 +278,9 @@ function registerMemoryRoutes(
     const owner = parseMemoryOwner(c);
     if (!owner) return c.json({ error: "invalid memory owner" } as const, 400);
     const items = await mem.readOwner(owner.ownerType, owner.ownerKey);
+    const revision = memoryRevision(items);
     return items.length > 0
-      ? c.json({ items })
+      ? c.json({ items, revision })
       : c.json({ error: "not found" } as const, 404);
   });
   app.put("/api/memory/owners/:ownerType/:ownerKey", async (c) => {
@@ -286,8 +290,34 @@ function registerMemoryRoutes(
     if (!owner) return c.json({ error: "invalid memory owner" } as const, 400);
     const parsed = await parseJson(c, memoryItemsBody);
     if (!parsed.ok) return parsed.response;
-    await mem.replaceOwner(owner.ownerType, owner.ownerKey, parsed.data.items);
-    return c.json({ ok: true });
+    const revisionHeader = c.req.header("If-Match");
+    const expectedRevision = Number(revisionHeader);
+    if (
+      revisionHeader === undefined ||
+      !Number.isSafeInteger(expectedRevision) ||
+      expectedRevision < 0
+    )
+      return c.json(
+        { error: "missing or invalid memory revision" } as const,
+        428,
+      );
+    try {
+      await mem.replaceOwner(
+        owner.ownerType,
+        owner.ownerKey,
+        parsed.data.items,
+        expectedRevision,
+      );
+      const items = await mem.readOwner(owner.ownerType, owner.ownerKey);
+      return c.json({ ok: true, revision: memoryRevision(items) });
+    } catch (error) {
+      if (error instanceof MemoryRevisionConflictError)
+        return c.json(
+          { error: "memory owner changed; reload before saving" } as const,
+          409,
+        );
+      throw error;
+    }
   });
   app.delete("/api/memory/owners/:ownerType/:ownerKey", async (c) => {
     const mem = memory(c);
@@ -298,6 +328,10 @@ function registerMemoryRoutes(
       deleted: await mem.deleteOwner(owner.ownerType, owner.ownerKey),
     });
   });
+}
+
+function memoryRevision(items: readonly { updatedAt: number }[]): number {
+  return items.reduce((max, item) => Math.max(max, item.updatedAt), 0);
 }
 
 function parseMemoryOwner(c: HonoContext): {

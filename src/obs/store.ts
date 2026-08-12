@@ -9,11 +9,15 @@ import type { ObsEvent, ObsRun } from "./events.js";
 export class ObsStore {
   private runs = new Map<string, ObsRun>();
   private order: string[] = [];
+  private controlEvents: ObsEvent[] = [];
 
   record(e: ObsEvent): void {
-    // run.delete is a control event: don't enter store (deleted runs are being/have been removed).
-    // Only broadcast via emit channel to live SSE clients. Ignore to avoid reconstructing just-deleted runs.
-    if (e.type === "run.delete") return;
+    // Keep bounded deletion tombstones outside run aggregates so SSE resume can remove stale rows.
+    if (e.type === "run.delete") {
+      this.controlEvents.push(e);
+      if (this.controlEvents.length > 10_000) this.controlEvents.shift();
+      return;
+    }
     let run = this.runs.get(e.runId);
     if (!run) {
       run = { runId: e.runId, startedAt: e.ts, events: [] };
@@ -65,6 +69,7 @@ export class ObsStore {
     for (const run of this.runs.values()) {
       for (const e of run.events) if (e.seq > lastSeen) out.push(e);
     }
+    for (const e of this.controlEvents) if (e.seq > lastSeen) out.push(e);
     out.sort((a, b) => a.seq - b.seq);
     return out;
   }

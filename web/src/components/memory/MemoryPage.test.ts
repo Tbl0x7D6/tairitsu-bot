@@ -56,6 +56,7 @@ describe("MemoryPage", () => {
       ),
     );
     api.owner.mockResolvedValue({
+      revision: Date.UTC(2026, 6, 20),
       items: [
         {
           id: 1,
@@ -71,7 +72,10 @@ describe("MemoryPage", () => {
         },
       ],
     });
-    api.replaceOwner.mockResolvedValue({ items: [] });
+    api.replaceOwner.mockResolvedValue({
+      ok: true,
+      revision: Date.UTC(2026, 6, 21),
+    });
     api.deleteOwner.mockResolvedValue({ deleted: true });
   });
 
@@ -102,14 +106,19 @@ describe("MemoryPage", () => {
 
     await clickWrapperButton(wrapper, "保存");
     await flushPromises();
-    expect(api.replaceOwner).toHaveBeenCalledWith("person", "qq:200", [
-      {
-        id: 1,
-        content: "new fact",
-        pinned: false,
-        visibilitySessionKey: "group:100",
-      },
-    ]);
+    expect(api.replaceOwner).toHaveBeenCalledWith(
+      "person",
+      "qq:200",
+      [
+        {
+          id: 1,
+          content: "new fact",
+          pinned: false,
+          visibilitySessionKey: "group:100",
+        },
+      ],
+      Date.UTC(2026, 6, 20),
+    );
 
     await clickWrapperButton(wrapper, "删除整组");
     await flushPromises();

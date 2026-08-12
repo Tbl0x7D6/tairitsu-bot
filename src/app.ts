@@ -29,6 +29,7 @@ import { KnowledgeRegistry } from "./knowledge/index.js";
 import { buildTonePrompt } from "./prompt/tone.js";
 import {
   createChatMessage,
+  createSelfTextMessage,
   mergeMessages,
   type ChatMessage,
   type StoredMessage,
@@ -44,6 +45,8 @@ import {
 import { isBotCommandMessage } from "./commands/memory.js";
 
 type Msg = milky.IncomingMessage;
+type Delivery = { text: string; messageSeq: number };
+type DeliveryResult = { text: string; deliveries: Delivery[]; ok: boolean };
 
 /**
  * Application core: processes a QQ message through the full pipeline
@@ -54,6 +57,9 @@ export class App {
   selfId = 0;
   private readonly enabledIds: Set<number> | null;
   private readonly history: HistoryCache;
+  private readonly historyPrimes = new Map<string, Promise<void>>();
+  private readonly inFlight = new Set<Promise<void>>();
+  private accepting = true;
   private readonly knowledge: KnowledgeRegistry;
   private memory?: Memory;
 
@@ -98,6 +104,17 @@ export class App {
 
   /** Registered on ctx.on("message_receive"). */
   handle = async (event: milky.MessageReceiveEvent): Promise<void> => {
+    if (!this.accepting) return;
+    const work = this.handleMessage(event);
+    this.inFlight.add(work);
+    try {
+      await work;
+    } finally {
+      this.inFlight.delete(work);
+    }
+  };
+
+  private async handleMessage(event: milky.MessageReceiveEvent): Promise<void> {
     const message = event.data;
     if (message.message_scene === "temp") return; // temporary sessions not supported
     if (message.sender_id === this.selfId) return;
@@ -113,9 +130,7 @@ export class App {
     const content = extractContent(message.segments);
     const mentioned = isMentioned(message.segments, this.selfId);
 
-    if (!this.history.isPrimed(scene, peerId)) {
-      await this.primeHistory(scene, peerId, message.message_seq);
-    }
+    await this.ensureHistoryPrimed(scene, peerId, message.message_seq);
     const historySnapshot = this.history.get(scene, peerId);
 
     const triggerMsg = createChatMessage(message);
@@ -142,7 +157,14 @@ export class App {
       historySnapshot,
       triggerMsg,
     });
-  };
+  }
+
+  /** Stop accepting new runs and let active replies plus queued memory maintenance finish. */
+  async drain(): Promise<void> {
+    this.accepting = false;
+    await Promise.allSettled([...this.inFlight]);
+    await this.memory?.drainMaintenance();
+  }
 
   /** Registered on ctx.on("group_nudge"). Responds only when this bot is poked. */
   handleGroupNudge = async (event: milky.GroupNudgeEvent): Promise<void> => {
@@ -206,7 +228,7 @@ export class App {
     historySnapshot: ChatMessage[];
     triggerMsg: ChatMessage;
   }): Promise<void> {
-    const runId = randomUUID().slice(0, 8);
+    const runId = randomUUID();
     const started = Date.now();
     await this.sendTriggerNudge(o.scene, o.groupId, o.senderId, runId);
     // One official resource namespace is shared by fixed context and all tools in this run.
@@ -377,13 +399,34 @@ export class App {
       );
 
       let finalReply = result.reply;
+      let deliveryOk = true;
       if (result.reply) {
-        finalReply = await this.deliverReply(result.reply, o.message, runId);
+        const delivered = await this.deliverReply(
+          result.reply,
+          o.message,
+          runId,
+        );
+        finalReply = delivered.text;
+        deliveryOk = delivered.ok;
+        for (const delivery of delivered.deliveries) {
+          this.history.push(
+            o.scene,
+            o.peerId,
+            createSelfTextMessage({
+              scene: o.scene,
+              peerId: o.peerId,
+              selfId: this.selfId,
+              botName: this.config.bot.botName,
+              text: delivery.text,
+              seq: delivery.messageSeq,
+            }),
+          );
+        }
       }
       this.obs.emit({
         type: "run.finish",
         runId,
-        ok: true,
+        ok: deliveryOk,
         durationMs: Date.now() - started,
         reply: finalReply,
         steps: result.steps,
@@ -555,15 +598,16 @@ export class App {
     draft: string,
     message: Msg,
     runId: string,
-  ): Promise<string> {
+  ): Promise<DeliveryResult> {
     const session = this.ctx.createSession(this.selfId, message);
     const tone = this.config.tone;
     // Audit only the main agent's raw draft. Once approved, tone is trusted to adjust it safely.
     if (
       this.config.security.auditEnabled &&
       !(await this.auditOutput(draft, runId))
-    )
+    ) {
       return this.sendAuditBlockedFace(session, runId);
+    }
     // Trigger message plain text, fed to tone pass as context hint (resolve pronoun ambiguity).
     const triggerText = extractContent(message.segments);
 
@@ -587,6 +631,11 @@ export class App {
 
         try {
           if (useForward) {
+            let forwardDelivery: DeliveryResult = {
+              text: "",
+              deliveries: [],
+              ok: false,
+            };
             // Forward mode collects tone output, then sends the notification and forward card.
             // forwardSend callback includes fallback to segmented send on transport failure.
             const r = await runTonePassAndForward({
@@ -629,16 +678,29 @@ export class App {
                   return false;
                 }
               },
-              forwardSend: async (segments, fullText) =>
-                this.sendForwardOrFallback(
+              forwardSend: async (segments, fullText) => {
+                forwardDelivery = await this.sendForwardOrFallback(
                   groupId!,
                   segments,
                   fullText,
                   session,
                   runId,
-                ),
+                );
+                return forwardDelivery.ok;
+              },
             });
-            if (r.ok) return r.text;
+            if (r.ok)
+              return {
+                text: r.text,
+                deliveries: forwardDelivery.deliveries,
+                ok: true,
+              };
+            if (forwardDelivery.deliveries.length > 0)
+              return {
+                text: r.text,
+                deliveries: forwardDelivery.deliveries,
+                ok: false,
+              };
             // The raw draft already passed audit before tone started.
             return this.sendRawDraft(draft, session, runId);
           }
@@ -656,8 +718,13 @@ export class App {
             runId,
             quote: true,
           });
-          if (!r.ok) return this.sendRawDraft(draft, session, runId);
-          return r.text;
+          if (!r.ok) {
+            // A partial send must not be followed by the complete raw draft, which would duplicate content.
+            if (r.sent > 0)
+              return { text: r.text, deliveries: r.deliveries, ok: false };
+            return this.sendRawDraft(draft, session, runId);
+          }
+          return { text: r.text, deliveries: r.deliveries, ok: true };
         } catch (e) {
           console.warn(
             `[tairitsu] tone: unexpected error, falling back to raw draft:`,
@@ -710,7 +777,7 @@ export class App {
   private async sendAuditBlockedFace(
     session: ReturnType<Context["createSession"]>,
     runId: string,
-  ): Promise<string> {
+  ): Promise<DeliveryResult> {
     const faceId = this.config.security.auditBlockedFaceId;
     const started = Date.now();
     try {
@@ -723,6 +790,7 @@ export class App {
         ok: true,
         durationMs: Date.now() - started,
       });
+      return { text: "", deliveries: [], ok: true };
     } catch {
       this.obs.emit({
         type: "reply.send",
@@ -732,8 +800,8 @@ export class App {
         ok: false,
         durationMs: Date.now() - started,
       });
+      return { text: "", deliveries: [], ok: false };
     }
-    return "";
   }
 
   /** Raw single send of draft (with quote), emits reply.send event. */
@@ -741,9 +809,9 @@ export class App {
     draft: string,
     session: ReturnType<Context["createSession"]>,
     runId: string,
-  ): Promise<string> {
+  ): Promise<DeliveryResult> {
     try {
-      await session.reply(draft, { withQuote: true });
+      const sent = await session.reply(draft, { withQuote: true });
       this.obs.emit({
         type: "reply.send",
         runId,
@@ -751,6 +819,14 @@ export class App {
         text: draft,
         ok: true,
       });
+      return {
+        text: draft,
+        deliveries:
+          Number.isSafeInteger(sent.messageSeq) && sent.messageSeq > 0
+            ? [{ text: draft, messageSeq: sent.messageSeq }]
+            : [],
+        ok: true,
+      };
     } catch {
       this.obs.emit({
         type: "reply.send",
@@ -760,7 +836,7 @@ export class App {
         ok: false,
       });
     }
-    return draft;
+    return { text: draft, deliveries: [], ok: false };
   }
 
   /**
@@ -774,7 +850,7 @@ export class App {
     fullText: string,
     session: ReturnType<Context["createSession"]>,
     runId: string,
-  ): Promise<boolean> {
+  ): Promise<DeliveryResult> {
     const totalChars = fullText.length;
     const title = `Reply from ${this.config.bot.botName}`;
     const start = Date.now();
@@ -788,7 +864,7 @@ export class App {
         segments: [{ type: "text" as const, data: { text: s } }],
       }));
       const preview = segments.slice(0, 3).map((s) => s.slice(0, 40));
-      await this.ctx.client.send_group_message({
+      const sent = await this.ctx.client.send_group_message({
         group_id: groupId,
         message: [
           seg.forward(forwardedMsgs, {
@@ -807,7 +883,14 @@ export class App {
         ok: true,
         durationMs: Date.now() - start,
       });
-      return true;
+      return {
+        text: fullText,
+        deliveries:
+          Number.isSafeInteger(sent.message_seq) && sent.message_seq > 0
+            ? [{ text: fullText, messageSeq: sent.message_seq }]
+            : [],
+        ok: true,
+      };
     } catch (e) {
       console.warn(
         `[tairitsu] tone: forward send failed, falling back to segmented:`,
@@ -823,11 +906,15 @@ export class App {
         durationMs: Date.now() - start,
       });
       // Fallback: send each segment individually (notify already pinged, no quote/mention). Index starts at 1 (0 was notify). Don't re-run tone.
+      const deliveries: Delivery[] = [];
+      let allSent = true;
       for (let i = 0; i < segments.length; i++) {
         if (i > 0) await new Promise((r) => setTimeout(r, gap));
         const sendStart = Date.now();
         try {
-          await session.reply(segments[i]);
+          const sent = await session.reply(segments[i]);
+          if (Number.isSafeInteger(sent.messageSeq) && sent.messageSeq > 0)
+            deliveries.push({ text: segments[i], messageSeq: sent.messageSeq });
           this.obs.emit({
             type: "reply.send",
             runId,
@@ -837,6 +924,7 @@ export class App {
             durationMs: Date.now() - sendStart,
           });
         } catch {
+          allSent = false;
           this.obs.emit({
             type: "reply.send",
             runId,
@@ -847,7 +935,7 @@ export class App {
           });
         }
       }
-      return true; // fallback handled
+      return { text: fullText, deliveries, ok: allSent };
     }
   }
 
@@ -946,6 +1034,25 @@ export class App {
     } catch {
       this.history.markPrimed(scene, peerId); // mark even on failure to avoid retrying every message
     }
+  }
+
+  /** Coalesce concurrent first messages so a late prime cannot overwrite a newer trigger. */
+  private async ensureHistoryPrimed(
+    scene: Scene,
+    peerId: number,
+    currentSeq: number,
+  ): Promise<void> {
+    if (this.history.isPrimed(scene, peerId)) return;
+    const key = `${scene}:${peerId}`;
+    let prime = this.historyPrimes.get(key);
+    if (!prime) {
+      prime = this.primeHistory(scene, peerId, currentSeq).finally(() => {
+        if (this.historyPrimes.get(key) === prime)
+          this.historyPrimes.delete(key);
+      });
+      this.historyPrimes.set(key, prime);
+    }
+    await prime;
   }
 }
 

@@ -66,14 +66,6 @@ describe("runtime config validation", () => {
       }),
     },
     {
-      name: "session message limit",
-      path: "session.maxMessages",
-      change: (base) => ({
-        ...base,
-        session: { ...base.session, maxMessages: 0 },
-      }),
-    },
-    {
       name: "sandbox network mode",
       path: "sandbox.networkMode",
       change: (base) => ({

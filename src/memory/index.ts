@@ -154,8 +154,14 @@ export class Memory {
     ownerType: MemoryOwnerType,
     ownerKey: string,
     items: ReplaceMemoryItem[],
+    expectedRevision?: number,
   ): Promise<void> {
-    return this.deps.store.replaceOwner(ownerType, ownerKey, items);
+    return this.deps.store.replaceOwner(
+      ownerType,
+      ownerKey,
+      items,
+      expectedRevision,
+    );
   }
 
   deleteOwner(ownerType: MemoryOwnerType, ownerKey: string): Promise<boolean> {

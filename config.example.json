@@ -69,7 +69,7 @@
     "quoteFirstOnly": true,
     "forwardThreshold": 600
   },
-  "session": { "historyMax": 20, "maxMessages": 50 },
+  "session": { "historyMax": 20 },
   "database": {
     "path": "data/memory.sqlite",
     "autoVacuumIntervalMinutes": 1440

@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MemorySchemaPlugin } from "../src/memory/plugin.js";
 import { buildMemorySection } from "../src/memory/inject.js";
 import { MemoryStore } from "../src/memory/store.js";
+import { MemoryRevisionConflictError } from "../src/memory/types.js";
 import { createFixedModel, createTestConfig } from "./fixtures.js";
 
 const contexts: MockContext[] = [];
@@ -31,6 +32,36 @@ afterEach(async () => {
 });
 
 describe("active memory item store", () => {
+  it("rejects a stale dashboard replacement revision", async () => {
+    const { store } = await openStore();
+    await store.replaceOwner("person", "qq:42", [{ content: "old" }]);
+    const loaded = await store.readOwner("person", "qq:42");
+    const revision = Math.max(...loaded.map((item) => item.updatedAt));
+
+    await store.patchOwner(
+      "person",
+      "qq:42",
+      [{ op: "add", content: "background update" }],
+      {
+        sourceSessionKey: "group:100",
+        sourceMessageSeq: 1,
+        visibilitySessionKey: "group:100",
+      },
+    );
+
+    await expect(
+      store.replaceOwner(
+        "person",
+        "qq:42",
+        [{ content: "stale overwrite" }],
+        revision,
+      ),
+    ).rejects.toBeInstanceOf(MemoryRevisionConflictError);
+    expect(
+      (await store.readOwner("person", "qq:42")).map((item) => item.content),
+    ).toContain("background update");
+  });
+
   it("creates only the clean v2 memory item schema", async () => {
     const { service } = await openStore();
     expect(await service.schemas.getStatus("tairitsu_memory_v2")).toEqual([

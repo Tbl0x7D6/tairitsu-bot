@@ -194,9 +194,8 @@ export type ObsEvent =
       durationMs?: number;
     })
   | (Base & {
-      /** Run deleted (frontend/manual cleanup). Broadcast + memory sync only, not persisted —
-       *  Deleted run files have been unlinked; loadDir naturally won't load them after restart,
-       *  so this event doesn't need replay. */
+      /** Run deleted (frontend/manual/TTL cleanup). Kept as a bounded in-memory tombstone
+       * so an SSE client can replay deletions that occurred while disconnected. */
       type: "run.delete";
     });
 

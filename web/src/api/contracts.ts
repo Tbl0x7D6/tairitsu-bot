@@ -44,6 +44,7 @@ export interface Snapshot {
 
 export interface MemoryItems {
   items: MemoryItem[];
+  revision: number;
 }
 
 export interface DeleteRunResponse {

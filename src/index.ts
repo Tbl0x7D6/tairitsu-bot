@@ -11,6 +11,7 @@ const ctx = Context.fromUrl(config.baseUrl, {
 const { image: sandboxImage, ...sandboxHardening } = config.sandbox;
 containerRegistry.configure(sandboxImage, sandboxHardening);
 const obs = bootObs(config);
+let app: Awaited<ReturnType<typeof startBot>> | undefined;
 
 // Graceful shutdown: stop Fraq services (including SQLite) and clean up containers.
 let cleaning = false;
@@ -18,16 +19,19 @@ const cleanup = async () => {
   if (cleaning) return;
   cleaning = true;
   console.log("\n[tairitsu] shutting down services and containers...");
-  await Promise.all([ctx.stop(), containerRegistry.shutdownAll()]);
+  await app?.drain();
+  await ctx.stop();
+  await containerRegistry.shutdownAll();
   process.exit(0);
 };
 process.on("SIGINT", cleanup);
 process.on("SIGTERM", cleanup);
 
 startBot(ctx, config, obs)
-  .then((app) => {
+  .then((startedApp) => {
+    app = startedApp;
     console.log(
-      `[tairitsu] bot started, selfId=${app.selfId}, listening for messages...`,
+      `[tairitsu] bot started, selfId=${startedApp.selfId}, listening for messages...`,
     );
   })
   .catch((e) => {

@@ -97,8 +97,10 @@ export function createObs(config: ObsConfig): Obs {
   if (config.persist) {
     // Purge expired files first, then reload (avoids loading stale TTL-exceeded data into memory).
     const purged = purgeExpired(config.dataDir, config.ttlDays);
-    if (purged > 0)
-      console.log(`[tairitsu] obs: purged ${purged} expired logs on startup`);
+    if (purged.length > 0)
+      console.log(
+        `[tairitsu] obs: purged ${purged.length} expired logs on startup`,
+      );
     const events = loadDir(config.dataDir);
     const maxSeq = replayEvents(store, events);
     initialSeq = maxSeq + 1;
@@ -118,9 +120,12 @@ export function createObs(config: ObsConfig): Obs {
     obs.setDeleteHandler((runId) => deleteLog(dir, runId));
     // Periodic cleanup: delete expired files + sync in-memory.
     const timer = setInterval(() => {
-      const n = purgeExpired(config.dataDir, config.ttlDays);
-      if (n > 0)
-        console.log(`[tairitsu] obs: periodic purge removed ${n} expired logs`);
+      const runIds = purgeExpired(config.dataDir, config.ttlDays);
+      for (const runId of runIds) obs.deleteRun(runId);
+      if (runIds.length > 0)
+        console.log(
+          `[tairitsu] obs: periodic purge removed ${runIds.length} expired logs`,
+        );
     }, PURGE_INTERVAL_MS);
     timer.unref?.();
   }

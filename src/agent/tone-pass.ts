@@ -11,7 +11,7 @@ export interface ReplySession {
 }
 
 export interface TonePassResult {
-  /** Whether tone pass completed successfully (stream ended normally). */
+  /** Whether the model completed and every content segment was delivered. */
   ok: boolean;
   /** Full polished text (segments joined back with separator). */
   text: string;
@@ -19,7 +19,9 @@ export interface TonePassResult {
   segments: string[];
   /** Number of segments successfully sent. */
   sent: number;
-  /** Whether the raw draft was sent as fallback after an error. */
+  /** Successful content sends with their protocol sequence numbers. */
+  deliveries: { text: string; messageSeq: number }[];
+  /** Whether generation or delivery degraded. */
   degraded: boolean;
   usage?: { inputTokens: number; outputTokens: number };
   durationMs: number;
@@ -110,6 +112,7 @@ export async function runTonePassAndSend(o: {
 
   const segments: string[] = []; // all split segments (including those not eagerly sent)
   const sentTexts: string[] = []; // actually successfully sent
+  const deliveries: { text: string; messageSeq: number }[] = [];
   let fullText = "";
   let eagerSent = 0; // eagerly-sent count
   let sendFailed = false;
@@ -123,8 +126,15 @@ export async function runTonePassAndSend(o: {
     if (!isFirst) await sleep(config.minSegmentGapMs);
     const sendStart = Date.now();
     try {
-      await o.session.reply(text, { withQuote: quoteFor(isFirst) });
+      const result = await o.session.reply(text, {
+        withQuote: quoteFor(isFirst),
+      });
       sentTexts.push(text);
+      const messageSeq = Number(
+        (result as { messageSeq?: number } | undefined)?.messageSeq,
+      );
+      if (Number.isSafeInteger(messageSeq) && messageSeq > 0)
+        deliveries.push({ text, messageSeq });
       obs.emit({
         type: "reply.send",
         runId,
@@ -186,12 +196,13 @@ export async function runTonePassAndSend(o: {
   const usage = await Promise.resolve(result.usage).catch(() => undefined);
 
   const res: TonePassResult = {
-    ok: !errored,
+    ok: !errored && !sendFailed,
     text: fullText.trim() || o.draft,
     segments:
       sentTexts.length > 0 ? sentTexts : segments.length ? segments : [o.draft],
     sent: sentTexts.length,
-    degraded: errored,
+    deliveries,
+    degraded: errored || sendFailed,
     usage: usage
       ? {
           inputTokens: usage.inputTokens ?? 0,
@@ -302,6 +313,7 @@ export async function runTonePassAndForward(o: {
     text: fullText.trim() || o.draft,
     segments: segments.length > 0 ? segments : [o.draft],
     sent: (notifyOk ? 1 : 0) + (forwarded ? 1 : 0),
+    deliveries: [],
     // Model failure or forward failure both count as degraded (caller falls back to segmented send); model-OK but forward-failed isn't flagged here
     degraded: errored,
     usage: usage

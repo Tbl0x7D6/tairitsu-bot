@@ -37,6 +37,76 @@ export function createChatMessage(message: StoredMessage): ChatMessage {
   };
 }
 
+/** Build a minimal canonical self text message for the active in-memory conversation cache. */
+export function createSelfTextMessage(o: {
+  scene: "group" | "friend";
+  peerId: number;
+  selfId: number;
+  botName: string;
+  text: string;
+  seq: number;
+  time?: number;
+}): ChatMessage {
+  const time = o.time ?? Math.floor(Date.now() / 1000);
+  const common = {
+    message_scene: o.scene,
+    peer_id: o.peerId,
+    message_seq: o.seq,
+    sender_id: o.selfId,
+    time,
+    segments: [{ type: "text" as const, data: { text: o.text } }],
+  };
+  const raw: StoredMessage =
+    o.scene === "group"
+      ? ({
+          ...common,
+          message_scene: "group",
+          group: {
+            group_id: o.peerId,
+            group_name: String(o.peerId),
+            member_count: 0,
+            max_member_count: 0,
+            remark: "",
+            created_time: 0,
+            description: "",
+            question: "",
+            announcement: "",
+          },
+          group_member: {
+            user_id: o.selfId,
+            nickname: o.botName,
+            card: o.botName,
+            sex: "unknown",
+            role: "member",
+            group_id: o.peerId,
+            title: "",
+            level: 0,
+            join_time: 0,
+            last_sent_time: time,
+          },
+        } satisfies StoredMessage)
+      : ({
+          ...common,
+          message_scene: "friend",
+          friend: {
+            user_id: o.selfId,
+            nickname: o.botName,
+            sex: "unknown",
+            qid: "",
+            remark: "",
+            category: { category_id: 0, category_name: "" },
+          },
+        } satisfies StoredMessage);
+  return {
+    raw,
+    senderId: o.selfId,
+    senderName: o.botName,
+    content: o.text,
+    time: new Date(time * 1000),
+    seq: o.seq,
+  };
+}
+
 function indent(block: string, pad: string): string {
   return block
     .split("\n")

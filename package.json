@@ -7,7 +7,7 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "clean": "node scripts/clean.mjs",
-    "build": "pnpm clean && tsc",
+    "build": "pnpm clean && tsc && pnpm web:build",
     "start": "node dist/index.js",
     "test": "vitest run",
     "test:watch": "vitest",

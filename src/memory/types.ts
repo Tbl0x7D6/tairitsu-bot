@@ -62,6 +62,13 @@ export interface ReplaceMemoryItem {
   visibilitySessionKey?: string;
 }
 
+export class MemoryRevisionConflictError extends Error {
+  constructor() {
+    super("memory owner changed since it was loaded");
+    this.name = "MemoryRevisionConflictError";
+  }
+}
+
 export function personOwnerKey(personId: number): string {
   return `qq:${personId}`;
 }

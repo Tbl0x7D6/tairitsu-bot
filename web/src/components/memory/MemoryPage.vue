@@ -30,6 +30,7 @@ const original = ref("[]");
 const editorLoading = ref(false);
 const saving = ref(false);
 const editorError = ref<string | null>(null);
+const revision = ref(0);
 let nextLocalId = -1;
 let listController: AbortController | null = null;
 let editorController: AbortController | null = null;
@@ -132,6 +133,7 @@ async function loadEditor(target: MemorySelection) {
       visibilitySessionKey: item.visibilitySessionKey,
     }));
     draft.value = next;
+    revision.value = data.revision;
     original.value = JSON.stringify(next);
   } catch (error) {
     if (!controller.signal.aborted) editorError.value = errorMessage(error);
@@ -160,6 +162,7 @@ async function save() {
       selection.value.ownerType,
       selection.value.ownerKey,
       items,
+      revision.value,
     );
     await loadEditor(selection.value);
     await reload();

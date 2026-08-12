@@ -7,6 +7,7 @@ import type { RunScope } from "../sandbox/manager.js";
 import type { MessageResources } from "../preprocess/resources.js";
 
 type FileResource = NonNullable<ReturnType<MessageResources["file"]>>;
+const MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024;
 
 /** Extract the safe filename, stripping path separators and control chars to prevent escape from /workspace. */
 function sanitizeName(name: string): string {
@@ -133,7 +134,7 @@ export function createDownloadFileTool(
           if (!res.ok) {
             return { ok: false, error: `下载失败 HTTP ${res.status}` };
           }
-          const buf = Buffer.from(await res.arrayBuffer());
+          const buf = await readBoundedResponse(res, MAX_DOWNLOAD_BYTES);
           const sandbox = await scope.getSandbox();
           const name = sanitizeName(file.file_name);
           // Host workspace dir bind-mounted to container /workspace: writing to host = visible in container
@@ -150,4 +151,35 @@ export function createDownloadFileTool(
       },
     }),
   };
+}
+
+async function readBoundedResponse(
+  response: Response,
+  maxBytes: number,
+): Promise<Buffer> {
+  const contentLength = response.headers.get("content-length");
+  const declared = contentLength === null ? NaN : Number(contentLength);
+  if (Number.isFinite(declared) && declared > maxBytes)
+    throw new Error(`文件超过 ${Math.floor(maxBytes / 1024 / 1024)} MiB 限制`);
+  if (!response.body) return Buffer.alloc(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > maxBytes) {
+        await reader.cancel();
+        throw new Error(
+          `文件超过 ${Math.floor(maxBytes / 1024 / 1024)} MiB 限制`,
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, size);
 }

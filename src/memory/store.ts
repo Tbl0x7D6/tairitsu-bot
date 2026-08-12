@@ -8,7 +8,11 @@ import type {
   MemoryPatchResult,
   ReplaceMemoryItem,
 } from "./types.js";
-import { GLOBAL_VISIBILITY, parseOwnerNumber } from "./types.js";
+import {
+  GLOBAL_VISIBILITY,
+  MemoryRevisionConflictError,
+  parseOwnerNumber,
+} from "./types.js";
 
 type Database = KyselyService["db"];
 
@@ -16,6 +20,15 @@ interface PatchContext {
   sourceSessionKey: string;
   sourceMessageSeq: number;
   visibilitySessionKey: string;
+}
+
+let lastMutationAt = 0;
+
+/** Monotonic millisecond revision even when multiple writes occur in the same clock tick. */
+function mutationTime(): number {
+  const now = Date.now();
+  lastMutationAt = Math.max(now, lastMutationAt + 1);
+  return lastMutationAt;
 }
 
 function isVisibleInSession(
@@ -133,6 +146,7 @@ export class MemoryStore {
         if (operation.op === "add") {
           const content = operation.content.trim();
           if (!content) continue;
+          const now = mutationTime();
           const result = await transaction
             .insertInto("memory_items")
             .values({
@@ -143,8 +157,8 @@ export class MemoryStore {
               source_message_seq: context.sourceMessageSeq,
               visibility_session_key: context.visibilitySessionKey,
               pinned: 0,
-              created_at: Date.now(),
-              updated_at: Date.now(),
+              created_at: now,
+              updated_at: now,
             })
             .onConflict((conflict) => conflict.doNothing())
             .executeTakeFirst();
@@ -188,7 +202,7 @@ export class MemoryStore {
           if (!content) throw new Error("memory content must not be empty");
           const result = await transaction
             .updateTable("memory_items")
-            .set({ content, updated_at: Date.now() })
+            .set({ content, updated_at: mutationTime() })
             .where("id", "=", operation.id)
             .executeTakeFirst();
           changed += Number(result.numUpdatedRows);
@@ -252,6 +266,7 @@ export class MemoryStore {
         if (operation.op === "add") {
           const content = operation.content.trim();
           if (!content) continue;
+          const now = mutationTime();
           const result = await transaction
             .insertInto("memory_items")
             .values({
@@ -262,8 +277,8 @@ export class MemoryStore {
               source_message_seq: context.sourceMessageSeq,
               visibility_session_key: context.visibilitySessionKey,
               pinned: 1,
-              created_at: Date.now(),
-              updated_at: Date.now(),
+              created_at: now,
+              updated_at: now,
             })
             .onConflict((conflict) => conflict.doNothing())
             .executeTakeFirst();
@@ -305,7 +320,7 @@ export class MemoryStore {
               pinned: 1,
               source_session_key: context.sourceSessionKey,
               source_message_seq: context.sourceMessageSeq,
-              updated_at: Date.now(),
+              updated_at: mutationTime(),
             })
             .where("id", "=", operation.id)
             .executeTakeFirst();
@@ -367,6 +382,7 @@ export class MemoryStore {
     ownerType: MemoryOwnerType,
     ownerKey: string,
     items: ReplaceMemoryItem[],
+    expectedRevision?: number,
   ): Promise<void> {
     const maxItems =
       ownerType === "person"
@@ -378,12 +394,25 @@ export class MemoryStore {
     if (normalized.length > maxItems)
       throw new Error(`${ownerType} memory limit exceeded (${maxItems})`);
     await this.db.transaction().execute(async (transaction) => {
+      if (expectedRevision !== undefined) {
+        const current = await transaction
+          .selectFrom("memory_items")
+          .select(({ fn }) => fn.max<number>("updated_at").as("revision"))
+          .where("owner_type", "=", ownerType)
+          .where("owner_key", "=", ownerKey)
+          .executeTakeFirst();
+        const currentRevision = Number(current?.revision ?? 0);
+        if (currentRevision !== expectedRevision)
+          throw new MemoryRevisionConflictError();
+        // Reserve a revision newer than the value observed by this transaction.
+        lastMutationAt = Math.max(lastMutationAt, currentRevision);
+      }
       await transaction
         .deleteFrom("memory_items")
         .where("owner_type", "=", ownerType)
         .where("owner_key", "=", ownerKey)
         .execute();
-      const now = Date.now();
+      const now = mutationTime();
       for (const item of normalized) {
         await transaction
           .insertInto("memory_items")

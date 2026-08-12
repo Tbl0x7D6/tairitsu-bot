@@ -30,13 +30,17 @@ export function createMemoryApi(fetcher: typeof fetch = globalThis.fetch) {
       ownerType: "person" | "session",
       ownerKey: string,
       items: ReplaceMemoryItem[],
+      revision: number,
     ) {
-      return requestJson<{ ok: boolean }>(
+      return requestJson<{ ok: boolean; revision: number }>(
         fetcher,
         ownerUrl(ownerType, ownerKey),
         {
           method: "PUT",
-          headers: { "content-type": "application/json" },
+          headers: {
+            "content-type": "application/json",
+            "if-match": String(revision),
+          },
           body: JSON.stringify({ items }),
         },
       );

@@ -8,6 +8,7 @@ import { HonoPlugin, HonoService } from "@fraqjs/plugin-hono";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resolveConfig } from "../src/config.js";
 import type { Memory } from "../src/memory/index.js";
+import { MemoryRevisionConflictError } from "../src/memory/types.js";
 import { Obs, ObsHttpPlugin, ObsHttpRuntime } from "../src/obs/index.js";
 import { createFixedModel, createTestConfig } from "./fixtures.js";
 
@@ -129,7 +130,7 @@ describe.sequential("observability Hono plugin", () => {
     const encodedKey = encodeURIComponent("qq:42");
     expect(
       (await jsonRequest(app, `/api/memory/owners/person/${encodedKey}`)).body,
-    ).toEqual({ items });
+    ).toEqual({ items, revision: 1_700_000_000_000 });
     expect(memory.readOwner).toHaveBeenCalledWith("person", "qq:42");
 
     const replacement = [{ content: "likes tea", pinned: true }];
@@ -137,12 +138,17 @@ describe.sequential("observability Hono plugin", () => {
       app,
       `/api/memory/owners/person/${encodedKey}`,
       replacement,
+      1_700_000_000_000,
     );
-    expect(await personPut.json()).toEqual({ ok: true });
+    expect(await personPut.json()).toEqual({
+      ok: true,
+      revision: 1_700_000_000_000,
+    });
     expect(memory.replaceOwner).toHaveBeenCalledWith(
       "person",
       "qq:42",
       replacement,
+      1_700_000_000_000,
     );
     expect(
       await (
@@ -165,6 +171,32 @@ describe.sequential("observability Hono plugin", () => {
       },
     );
     expect(invalidItems.status).toBe(400);
+  });
+
+  it("rejects memory saves that omit or use a stale revision", async () => {
+    const memory = {
+      readOwner: vi
+        .fn()
+        .mockResolvedValue([{ updatedAt: 9, id: 1, content: "current" }]),
+      replaceOwner: vi
+        .fn()
+        .mockRejectedValue(new MemoryRevisionConflictError()),
+    } as unknown as Memory;
+    const { app } = await startObsHttp({ obs: new Obs(), memory });
+    const path = `/api/memory/owners/person/${encodeURIComponent("qq:42")}`;
+
+    const missing = await app.request(path, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: [{ content: "stale" }] }),
+    });
+    expect(missing.status).toBe(428);
+
+    const stale = await putMemoryItems(app, path, [{ content: "stale" }], 8);
+    expect(stale.status).toBe(409);
+    expect(await stale.json()).toEqual({
+      error: "memory owner changed; reload before saving",
+    });
   });
 
   it("returns 503 when the memory system is disabled", async () => {
@@ -386,10 +418,14 @@ async function putMemoryItems(
   app: HonoApp,
   path: string,
   items: { content: string; pinned?: boolean }[],
+  revision = 0,
 ): Promise<Response> {
   return await app.request(path, {
     method: "PUT",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "If-Match": String(revision),
+    },
     body: JSON.stringify({ items }),
   });
 }

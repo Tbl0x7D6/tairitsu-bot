@@ -6,6 +6,7 @@ import type { MessageResources } from "../preprocess/resources.js";
 /** Default question for image description when agent doesn't provide a specific question. */
 const DEFAULT_QUESTION =
   "Describe this image in detail: objects, text, people, scene, and other key information.";
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
 /**
  * Image understanding tool: use a vision model to describe an image.
@@ -52,7 +53,29 @@ export function createDescribeImageTool(
           if (!res.ok) {
             return { ok: false, error: `下载图片失败 HTTP ${res.status}` };
           }
-          const buf = Buffer.from(await res.arrayBuffer());
+          const contentLength = res.headers.get("content-length");
+          const declared = contentLength === null ? NaN : Number(contentLength);
+          if (Number.isFinite(declared) && declared > MAX_IMAGE_BYTES)
+            return { ok: false, error: "图片超过 20 MiB 限制" };
+          if (!res.body) return { ok: false, error: "图片响应为空" };
+          const reader = res.body.getReader();
+          const chunks: Uint8Array[] = [];
+          let size = 0;
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              size += value.byteLength;
+              if (size > MAX_IMAGE_BYTES) {
+                await reader.cancel();
+                return { ok: false, error: "图片超过 20 MiB 限制" };
+              }
+              chunks.push(value);
+            }
+          } finally {
+            reader.releaseLock();
+          }
+          const buf = Buffer.concat(chunks, size);
           const mediaType =
             (res.headers.get("content-type") ?? undefined) || "image/jpeg";
 

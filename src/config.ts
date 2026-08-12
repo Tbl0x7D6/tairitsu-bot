@@ -90,7 +90,6 @@ export interface ToneConfig {
 
 export interface SessionConfig {
   historyMax: number;
-  maxMessages: number;
 }
 
 /** Shared Kysely/SQLite infrastructure for memory and message history. */
@@ -265,7 +264,7 @@ const DEFAULTS = {
     quoteFirstOnly: true,
     forwardThreshold: 600,
   },
-  session: { historyMax: 20, maxMessages: 50 },
+  session: { historyMax: 20 },
   database: {
     path: "data/memory.sqlite",
     autoVacuumIntervalMinutes: 1440,
@@ -510,7 +509,6 @@ function validateRuntimeConfig(config: {
   );
 
   requirePositiveInteger(config.session.historyMax, "session.historyMax");
-  requirePositiveInteger(config.session.maxMessages, "session.maxMessages");
 
   if (typeof config.sandbox.image !== "string" || !config.sandbox.image.trim())
     throw new Error("config.json: sandbox.image must not be empty");

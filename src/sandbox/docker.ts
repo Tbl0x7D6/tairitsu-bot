@@ -13,6 +13,7 @@ import { type Readable } from "node:stream";
 export const DEFAULT_IMAGE = "tairitsu-sandbox:latest";
 const CONTAINER_START_TIMEOUT_MS = 60_000;
 const DEFAULT_EXEC_TIMEOUT_MS = 30_000;
+const MAX_EXEC_OUTPUT_BYTES = 4 * 1024 * 1024;
 
 /**
  * Hardening options passed through to Docker HostConfig.
@@ -222,11 +223,40 @@ export class DockerSandbox {
       const inspect = await exec.inspect();
       return { stdout, stderr, exitCode: inspect.ExitCode ?? 1 };
     } catch (err) {
-      if (err instanceof Error && err.message.includes("timed out")) {
-        return { stdout: "", stderr: err.message, exitCode: 124 };
+      if (!(err instanceof Error)) throw err;
+      const timedOut = err.message.includes("timed out");
+      const outputExceeded = err.message.includes("output exceeded");
+      if (!timedOut && !outputExceeded) throw err;
+      const killed = await this.killExecProcesses().catch(() => false);
+      if (!killed) {
+        // If an exec-level kill cannot be confirmed, destroy the sandbox rather than
+        // leaving an untrusted process consuming host resources after returning.
+        await this.destroy();
       }
-      throw err;
+      return {
+        stdout: "",
+        stderr: err.message,
+        exitCode: timedOut ? 124 : 1,
+      };
     }
+  }
+
+  /** Docker has no exec-stop endpoint; kill every process belonging to this container except PID 1. */
+  private async killExecProcesses(): Promise<boolean> {
+    if (!this.container) return false;
+    const top = await this.container.top({ ps_args: "-eo pid=" });
+    const pids = (top.Processes as string[][]).flatMap((row: string[]) => {
+      const pid = Number(row[0]?.trim());
+      return Number.isSafeInteger(pid) && pid > 1 ? [pid] : [];
+    });
+    if (pids.length === 0) return false;
+    const killer = await this.container.exec({
+      Cmd: ["/bin/kill", "-KILL", ...pids.map(String)],
+      AttachStdout: false,
+      AttachStderr: false,
+    });
+    await killer.start({ Detach: true });
+    return true;
   }
 
   async readFile(path: string): Promise<Uint8Array> {
@@ -276,9 +306,21 @@ function demuxExec(
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let buffer = Buffer.alloc(0);
+    let outputBytes = 0;
+    let settled = false;
 
-    const timer = setTimeout(() => {
-      reject(new Error(`exec timed out after ${timeout}ms`));
+    let timer: NodeJS.Timeout;
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      stream.removeAllListeners();
+      (stream as NodeJS.ReadWriteStream & { destroy?: () => void }).destroy?.();
+      reject(error);
+    };
+
+    timer = setTimeout(() => {
+      fail(new Error(`exec timed out after ${timeout}ms`));
     }, timeout);
 
     stream.on("data", (chunk: Buffer) => {
@@ -292,12 +334,22 @@ function demuxExec(
         const payload = buffer.subarray(8, 8 + size);
         buffer = buffer.subarray(8 + size);
 
+        outputBytes += payload.length;
+        if (outputBytes > MAX_EXEC_OUTPUT_BYTES) {
+          fail(
+            new Error(`exec output exceeded ${MAX_EXEC_OUTPUT_BYTES} bytes`),
+          );
+          return;
+        }
+
         if (type === 1) stdoutChunks.push(payload);
         else if (type === 2) stderrChunks.push(payload);
       }
     });
 
     stream.on("end", () => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       resolve({
         stdout: Buffer.concat(stdoutChunks).toString("utf-8"),
@@ -306,8 +358,7 @@ function demuxExec(
     });
 
     stream.on("error", (err) => {
-      clearTimeout(timer);
-      reject(err);
+      fail(err);
     });
   });
 }
