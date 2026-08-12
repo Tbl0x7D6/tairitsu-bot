@@ -97,6 +97,25 @@ describe("message trigger gates", () => {
     ).toBe(true);
   });
 
+  it("denies all sessions when session entries exist but all are disabled", async () => {
+    const model = createFixedModel();
+    const config = createTestConfig(model, {
+      sessions: { [FRIEND_ID]: { enabled: false } },
+    });
+    const { ctx } = await harness({ model, config });
+
+    await ctx.mock.receiveFriend({ userId: FRIEND_ID }, [inseg.text("你好")]);
+
+    await vi.waitFor(() =>
+      expect(
+        ctx.mock.apiCalls.some(
+          (call) => call.endpoint === "get_history_messages",
+        ),
+      ).toBe(true),
+    );
+    expect(model.doStreamCalls).toHaveLength(0);
+  });
+
   it.each([
     ["image", [inseg.image({ resourceId: "image-raw-id" })]],
     [
@@ -558,7 +577,7 @@ describe("isolated runtime and history", () => {
     await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(1));
     expect(ctx.mock.startEventCalls).toBe(1);
     expect(model.provider).toBe("mock-provider");
-    expect(sandbox.registry.get).toHaveBeenCalledWith(FRIEND_ID);
+    expect(sandbox.registry.get).toHaveBeenCalledWith("friend", FRIEND_ID);
     expect(sandbox.manager.create).not.toHaveBeenCalled();
     expect(sandbox.manager.attach).not.toHaveBeenCalled();
   });
@@ -625,5 +644,31 @@ describe("isolated runtime and history", () => {
       ).toHaveLength(2),
     );
     expect(historyCalls).toBe(1);
+  });
+
+  it("isolates friend and group history when their numeric peer IDs match", async () => {
+    const sharedId = GROUP_ID;
+    const model = createFixedModel();
+    const config = createTestConfig(model, {
+      sessions: { [sharedId]: { enabled: true } },
+    });
+    const { ctx, obs } = await harness({ model, config });
+
+    await ctx.mock.receiveFriend({ userId: sharedId, messageSeq: 700 }, [
+      inseg.text("private-only-marker"),
+    ]);
+    await vi.waitFor(() => expect(obs.listRuns()).toHaveLength(1));
+
+    await ctx.mock.receiveGroup(
+      { groupId: sharedId, userId: MEMBER_ID, messageSeq: 701 },
+      [inseg.mention(SELF_ID, "test-bot"), inseg.text("group-message")],
+    );
+    await vi.waitFor(() => expect(obs.listRuns()).toHaveLength(2));
+
+    const groupRun = obs.listRuns().find((run) => run.scene === "group");
+    expect(groupRun?.prompt).toContain("group-message");
+    expect(groupRun?.prompt).not.toContain("private-only-marker");
+    expect(sandbox.registry.get).toHaveBeenCalledWith("friend", sharedId);
+    expect(sandbox.registry.get).toHaveBeenCalledWith("group", sharedId);
   });
 });

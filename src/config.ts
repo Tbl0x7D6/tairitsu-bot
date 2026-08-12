@@ -359,6 +359,7 @@ export function resolveConfig(raw: RawConfig): AppConfig {
   const ai = raw.ai;
   if (!ai) throw new Error("config.json: missing ai config block");
   const sessions = raw.sessions ?? {};
+  validateSessionConfigs(sessions);
   validateNudgeReplyConfigs(sessions);
   const knowledge = resolveKnowledgeConfig(raw.knowledge);
   const webSearch: WebSearchConfig = {
@@ -395,6 +396,26 @@ export function resolveConfig(raw: RawConfig): AppConfig {
   };
   validateSecurityConfig(security);
   const obs: ObsConfig = { ...DEFAULTS.obs, ...raw.obs };
+  const bot: BotConfig = { ...DEFAULTS.bot, ...raw.bot };
+  const agent: AgentConfig = { ...DEFAULTS.agent, ...raw.agent };
+  const tone: ToneConfig = { ...DEFAULTS.tone, ...raw.tone };
+  const session: SessionConfig = { ...DEFAULTS.session, ...raw.session };
+  const sandbox: SandboxConfig = {
+    image: DEFAULTS.sandbox.image,
+    ...raw.sandbox,
+    // resources is a nested object + nullable; shallow merge would replace entirely, so deep-merge manually.
+    resources:
+      raw.sandbox?.resources === undefined
+        ? DEFAULTS.sandbox.resources
+        : raw.sandbox.resources === null
+          ? null
+          : { ...DEFAULTS.sandbox.resources, ...raw.sandbox.resources },
+    networkMode: raw.sandbox?.networkMode ?? DEFAULTS.sandbox.networkMode,
+    dropAllCaps: raw.sandbox?.dropAllCaps ?? DEFAULTS.sandbox.dropAllCaps,
+    noNewPrivileges:
+      raw.sandbox?.noNewPrivileges ?? DEFAULTS.sandbox.noNewPrivileges,
+  };
+  validateRuntimeConfig({ bot, agent, tone, session, sandbox, obs });
   if (!database.path.trim())
     throw new Error("config.json: database.path must not be empty");
   if (
@@ -436,33 +457,161 @@ export function resolveConfig(raw: RawConfig): AppConfig {
     thinking: raw.thinking ?? {
       agent: { enabled: true, reasoningEffort: "high" },
     },
-    bot: { ...DEFAULTS.bot, ...raw.bot },
-    agent: { ...DEFAULTS.agent, ...raw.agent },
-    tone: { ...DEFAULTS.tone, ...raw.tone },
-    session: { ...DEFAULTS.session, ...raw.session },
+    bot,
+    agent,
+    tone,
+    session,
     database,
     messageStore,
     knowledge,
     webSearch,
     memory,
     security,
-    sandbox: {
-      image: DEFAULTS.sandbox.image,
-      ...raw.sandbox,
-      // resources is a nested object + nullable; shallow merge would replace entirely, so deep-merge manually.
-      resources:
-        raw.sandbox?.resources === undefined
-          ? DEFAULTS.sandbox.resources
-          : raw.sandbox.resources === null
-            ? null
-            : { ...DEFAULTS.sandbox.resources, ...raw.sandbox.resources },
-      networkMode: raw.sandbox?.networkMode ?? DEFAULTS.sandbox.networkMode,
-      dropAllCaps: raw.sandbox?.dropAllCaps ?? DEFAULTS.sandbox.dropAllCaps,
-      noNewPrivileges:
-        raw.sandbox?.noNewPrivileges ?? DEFAULTS.sandbox.noNewPrivileges,
-    },
+    sandbox,
     obs,
   };
+}
+
+function validateRuntimeConfig(config: {
+  bot: BotConfig;
+  agent: AgentConfig;
+  tone: ToneConfig;
+  session: SessionConfig;
+  sandbox: SandboxConfig;
+  obs: ObsConfig;
+}): void {
+  if (typeof config.bot.botName !== "string" || !config.bot.botName.trim())
+    throw new Error("config.json: bot.botName must not be empty");
+  for (const key of [
+    "privateChatEnabled",
+    "groupChatEnabled",
+    "nudgeOnTrigger",
+  ] as const)
+    requireBoolean(config.bot[key], `bot.${key}`);
+
+  requirePositiveInteger(config.agent.maxSteps, "agent.maxSteps");
+
+  requireBoolean(config.tone.enabled, "tone.enabled");
+  if (typeof config.tone.model !== "string" || !config.tone.model.trim())
+    throw new Error("config.json: tone.model must not be empty");
+  requireNonNegativeFinite(config.tone.temperature, "tone.temperature");
+  requirePositiveInteger(config.tone.maxOutputTokens, "tone.maxOutputTokens");
+  if (typeof config.tone.separator !== "string" || !config.tone.separator)
+    throw new Error("config.json: tone.separator must not be empty");
+  requirePositiveInteger(config.tone.maxSegments, "tone.maxSegments");
+  requireNonNegativeInteger(
+    config.tone.minSegmentGapMs,
+    "tone.minSegmentGapMs",
+  );
+  requireBoolean(config.tone.quoteFirstOnly, "tone.quoteFirstOnly");
+  requireNonNegativeInteger(
+    config.tone.forwardThreshold,
+    "tone.forwardThreshold",
+  );
+
+  requirePositiveInteger(config.session.historyMax, "session.historyMax");
+  requirePositiveInteger(config.session.maxMessages, "session.maxMessages");
+
+  if (typeof config.sandbox.image !== "string" || !config.sandbox.image.trim())
+    throw new Error("config.json: sandbox.image must not be empty");
+  if (!["bridge", "none", "host"].includes(config.sandbox.networkMode))
+    throw new Error(
+      'config.json: sandbox.networkMode must be "bridge", "none", or "host"',
+    );
+  requireBoolean(config.sandbox.dropAllCaps, "sandbox.dropAllCaps");
+  requireBoolean(config.sandbox.noNewPrivileges, "sandbox.noNewPrivileges");
+  if (config.sandbox.resources) {
+    requireNonNegativeInteger(
+      config.sandbox.resources.memoryMb,
+      "sandbox.resources.memoryMb",
+    );
+    requireBoolean(
+      config.sandbox.resources.disableSwap,
+      "sandbox.resources.disableSwap",
+    );
+    requireNonNegativeFinite(
+      config.sandbox.resources.cpus,
+      "sandbox.resources.cpus",
+    );
+    requirePositiveInteger(
+      config.sandbox.resources.pidsLimit,
+      "sandbox.resources.pidsLimit",
+    );
+  }
+
+  requireBoolean(config.obs.enabled, "obs.enabled");
+  if (
+    !Number.isInteger(config.obs.port) ||
+    config.obs.port < 0 ||
+    config.obs.port > 65_535
+  )
+    throw new Error(
+      "config.json: obs.port must be an integer between 0 and 65535",
+    );
+  if (typeof config.obs.bind !== "string" || !config.obs.bind.trim())
+    throw new Error("config.json: obs.bind must not be empty");
+  requireBoolean(config.obs.persist, "obs.persist");
+  if (typeof config.obs.dataDir !== "string" || !config.obs.dataDir.trim())
+    throw new Error("config.json: obs.dataDir must not be empty");
+  requirePositiveFinite(config.obs.ttlDays, "obs.ttlDays");
+  requireBoolean(config.obs.console, "obs.console");
+  if (
+    config.obs.webDist !== null &&
+    (typeof config.obs.webDist !== "string" || !config.obs.webDist.trim())
+  )
+    throw new Error(
+      "config.json: obs.webDist must be null or a non-empty string",
+    );
+}
+
+function requireBoolean(value: unknown, path: string): void {
+  if (typeof value !== "boolean")
+    throw new Error(`config.json: ${path} must be a boolean`);
+}
+
+function requirePositiveInteger(value: unknown, path: string): void {
+  if (!Number.isInteger(value) || Number(value) < 1)
+    throw new Error(`config.json: ${path} must be a positive integer`);
+}
+
+function requireNonNegativeInteger(value: unknown, path: string): void {
+  if (!Number.isInteger(value) || Number(value) < 0)
+    throw new Error(`config.json: ${path} must be a non-negative integer`);
+}
+
+function requirePositiveFinite(value: unknown, path: string): void {
+  if (!Number.isFinite(value) || Number(value) <= 0)
+    throw new Error(`config.json: ${path} must be a positive number`);
+}
+
+function requireNonNegativeFinite(value: unknown, path: string): void {
+  if (!Number.isFinite(value) || Number(value) < 0)
+    throw new Error(`config.json: ${path} must be a non-negative number`);
+}
+
+function validateSessionConfigs(sessions: Record<string, SessionEntry>): void {
+  for (const [id, session] of Object.entries(sessions)) {
+    const numericId = Number(id);
+    if (
+      !/^[1-9]\d*$/.test(id) ||
+      !Number.isSafeInteger(numericId) ||
+      String(numericId) !== id
+    )
+      throw new Error(
+        `config.json: sessions.${id} must use a canonical positive safe integer ID`,
+      );
+    requireBoolean(session.enabled, `sessions.${id}.enabled`);
+    if (
+      session.admins !== undefined &&
+      (!Array.isArray(session.admins) ||
+        session.admins.some(
+          (admin) => !Number.isSafeInteger(admin) || admin <= 0,
+        ))
+    )
+      throw new Error(
+        `config.json: sessions.${id}.admins must contain only positive safe integer IDs`,
+      );
+  }
 }
 
 function validateSecurityConfig(config: SecurityConfig): void {
@@ -592,13 +741,12 @@ function validateKnowledgeConfigs(
   }
 }
 
-/** Return all enabled session IDs. Empty set means allow all. */
-export function getEnabledIds(config: AppConfig): Set<number> {
+/** Null means no allowlist was configured. A configured list may be empty, which denies all sessions. */
+export function getEnabledIds(config: AppConfig): Set<number> | null {
+  const entries = Object.entries(config.sessions);
+  if (entries.length === 0) return null;
   return new Set(
-    Object.entries(config.sessions)
-      .filter(([, e]) => e.enabled)
-      .map(([id]) => Number(id))
-      .filter((id) => !Number.isNaN(id)),
+    entries.filter(([, e]) => e.enabled).map(([id]) => Number(id)),
   );
 }
 

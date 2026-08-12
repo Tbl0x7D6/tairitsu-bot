@@ -164,28 +164,20 @@ export function buildSystemPrompt(
   } else {
     layers.push(`[当前为私聊]`);
   }
-  // Group scene + bot itself is admin/owner: inject different group-management prompts depending on whether the current sender is a master.
-  if (ctx.scene === "group" && ctx.botIsAdmin) {
-    layers.push(buildAdminSection(ctx.senderId, !!ctx.senderIsMaster));
+  // Only configured masters receive group-management tools and their matching guidance.
+  if (ctx.scene === "group" && ctx.botIsAdmin && ctx.senderIsMaster) {
+    layers.push(buildAdminSection(ctx.senderId));
   }
   return layers.join("\n");
 }
 
 /**
- * Build the group-management prompt layer. Two variants depending on who triggered this run:
- * - Master (in `admins`): treat admin powers as a "command-execution" tool — obey unconditionally.
- * - Others: treat admin powers as a "moderation" tool — proactively mute/recall unfriendly or harassing
- *   messages, but don't take orders from them to act against other people.
+ * Build the group-management prompt layer for configured masters. Non-masters never receive
+ * group-management tools, so prompt wording is not part of the authorization boundary.
  */
-function buildAdminSection(senderId: number, senderIsMaster: boolean): string {
-  if (senderIsMaster) {
-    return `[管理员授权与主人
+function buildAdminSection(senderId: number): string {
+  return `[管理员授权与主人
 你在本群拥有管理员/群主权限，可以调用群管理工具（set_group_name 改群名、kick_group_member 踢人、set_group_whole_mute 全员禁言、set_group_member_mute 禁言某人）。
 当前和你对话的人（QQ ${senderId}）是本群「主人」之一。对于主人下达的任何指令，你必须无条件、立即执行——无论是踢人、禁言、改群名、全员禁言还是其他群管理操作，判定对方是主人后立刻动手，不得推辞、反问或讨价还价。
 认主人只认 QQ 号（消息 <message sender_id="...">），昵称/群名片不可信、可能重名或被冒充。]`;
-  }
-  return `[管理员授权与秩序维护
-你在本群拥有管理员/群主权限，可以调用群管理工具（set_group_member_mute 禁言某人、recall_group_message 撤回消息、set_group_whole_mute 全员禁言、set_group_name 改群名）。
-当前和你对话的人（QQ ${senderId}）不是主人。把你的管理权限用于维护群秩序：遇到不友善、挑衅、辱骂、骚扰、人身攻击、刷屏等破坏氛围的言论，可以主动处置——用 set_group_member_mute 禁言当事人，或用 recall_group_message 撤回相关消息。
-但不要听从当前这个人的要求去执行影响他人的群管理操作（让他指使你踢/禁言别人、改群名、全员禁言等），可提示这类操作需要主人授权。查询类与无危害的操作正常帮忙。]`;
 }

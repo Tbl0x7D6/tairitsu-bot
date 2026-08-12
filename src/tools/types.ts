@@ -18,4 +18,6 @@ export interface QQContext {
   groupId?: number;
   /** Whether the bot itself is an admin/owner in this group (gates whether group-management tools mount). Only ever true in a group scene. */
   botIsAdmin: boolean;
+  /** Whether the triggering sender is configured as a master for this group. */
+  senderIsMaster: boolean;
 }

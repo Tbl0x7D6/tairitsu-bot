@@ -280,7 +280,7 @@ export function registerMemoryCommands(
     const message = groupMessage(session);
     return (
       message !== undefined &&
-      (enabledIds.size === 0 || enabledIds.has(message.peer_id))
+      (enabledIds === null || enabledIds.has(message.peer_id))
     );
   });
 

@@ -55,7 +55,7 @@ export function createMemoryTools(
           triggerSeq,
         });
         onChanged?.(result.changed);
-        return { ok: true, changed: result.changed, items: result.items };
+        return { ok: true, changed: result.changed };
       },
     }),
     edit_session_memory: tool({
@@ -74,7 +74,7 @@ export function createMemoryTools(
           operations,
         });
         onChanged?.(result.changed);
-        return { ok: true, changed: result.changed, items: result.items };
+        return { ok: true, changed: result.changed };
       },
     }),
   };

@@ -71,13 +71,13 @@ export class Obs {
    * Returns whether it existed. */
   deleteRun(runId: string): boolean {
     const existed = this.store.has(runId);
+    if (!existed) return false;
     this.store.delete(runId);
     this.deleteHandler?.(runId);
-    // Broadcast control event: emit assigns seq/ts, but store.record and JsonlLog both ignore it
-    // (see implementations). Only live SSE clients receive it. After restart the deleted run's file
-    // is gone, so loadDir naturally won't reconstruct it — no replay needed.
+    // Broadcast and retain a bounded in-memory tombstone for SSE resume. JsonlLog ignores it:
+    // after restart the deleted run's file is already gone, so no persistent tombstone is needed.
     this.emit({ type: "run.delete", runId });
-    return existed;
+    return true;
   }
 
   /** SSE Last-Event-ID resume replay. */

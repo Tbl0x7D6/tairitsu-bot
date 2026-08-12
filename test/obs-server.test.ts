@@ -29,6 +29,8 @@ afterEach(async () => {
 describe.sequential("observability Hono plugin", () => {
   it("preserves run APIs and validates structured bulk deletion", async () => {
     const obs = new Obs();
+    const deleteHandler = vi.fn();
+    obs.setDeleteHandler(deleteHandler);
     emitRun(obs, "run-1", "first");
     emitRun(obs, "run-2", "second");
     const { app } = await startObsHttp({ obs });
@@ -67,6 +69,21 @@ describe.sequential("observability Hono plugin", () => {
     });
     expect(unknownField.status).toBe(400);
 
+    const invalidBulkRunId = await app.request("/api/runs", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ runIds: ["../outside"] }),
+    });
+    expect(invalidBulkRunId.status).toBe(400);
+
+    const invalidSingleRunId = await app.request("/api/runs/run.bad", {
+      method: "DELETE",
+    });
+    expect(invalidSingleRunId.status).toBe(400);
+    expect(await invalidSingleRunId.json()).toEqual({
+      error: "invalid run id",
+    });
+
     const bulk = await app.request("/api/runs", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
@@ -79,6 +96,10 @@ describe.sequential("observability Hono plugin", () => {
     expect(
       (await app.request("/api/runs/run-2", { method: "DELETE" })).status,
     ).toBe(404);
+    expect(deleteHandler.mock.calls.map(([runId]) => runId)).toEqual([
+      "run-1",
+      "run-2",
+    ]);
   });
 
   it("serves person and session item CRUD with typed owner routes", async () => {

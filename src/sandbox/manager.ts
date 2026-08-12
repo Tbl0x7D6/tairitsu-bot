@@ -5,6 +5,11 @@ import {
   DEFAULT_HARDENING,
   type SandboxHardening,
 } from "./docker.js";
+import {
+  sessionKey,
+  type SessionKey,
+  type SessionScene,
+} from "../session/key.js";
 
 /**
  * Container inventory manager for a single peer (group/friend session).
@@ -14,18 +19,23 @@ import {
  * unified cleanup on exit. Concurrent runs create/switch independently.
  */
 export class ContainerManager {
+  readonly scene: SessionScene;
   readonly peerId: number;
+  readonly sessionKey: SessionKey;
   /** All container short IDs (12 hex chars) for this peer. */
   private entries: string[] = [];
   private readonly image: string;
   private readonly hardening: SandboxHardening;
 
   constructor(
+    scene: SessionScene,
     peerId: number,
     image: string,
     hardening: SandboxHardening = DEFAULT_HARDENING,
   ) {
+    this.scene = scene;
     this.peerId = peerId;
+    this.sessionKey = sessionKey(scene, peerId);
     this.image = image;
     this.hardening = hardening;
   }
@@ -42,7 +52,12 @@ export class ContainerManager {
   async create(labels: Record<string, string> = {}): Promise<DockerSandbox> {
     const sb = new DockerSandbox({
       image: this.image,
-      labels: { peer: String(this.peerId), ...labels },
+      labels: {
+        session: this.sessionKey,
+        scene: this.scene,
+        peer: String(this.peerId),
+        ...labels,
+      },
       hardening: this.hardening,
     });
     const id = await sb.ensureContainer();

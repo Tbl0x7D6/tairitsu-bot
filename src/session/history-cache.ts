@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../preprocess/chat.js";
+import { sessionKey, type SessionKey, type SessionScene } from "./key.js";
 
 /**
  * Per-session (group/friend) rolling history cache.
@@ -7,44 +8,47 @@ import type { ChatMessage } from "../preprocess/chat.js";
  * - primed flag tracks whether initial server-side warm-up has been done.
  */
 export class HistoryCache {
-  private buckets = new Map<number, ChatMessage[]>();
-  private primed = new Set<number>();
+  private buckets = new Map<SessionKey, ChatMessage[]>();
+  private primed = new Set<SessionKey>();
 
   constructor(private readonly max: number) {}
 
-  isPrimed(peerId: number): boolean {
-    return this.primed.has(peerId);
+  isPrimed(scene: SessionScene, peerId: number): boolean {
+    return this.primed.has(sessionKey(scene, peerId));
   }
 
-  markPrimed(peerId: number): void {
-    this.primed.add(peerId);
+  markPrimed(scene: SessionScene, peerId: number): void {
+    this.primed.add(sessionKey(scene, peerId));
   }
 
   /** Prime with server history (oldest → newest order). */
-  prime(peerId: number, messages: ChatMessage[]): void {
-    this.buckets.set(peerId, messages.slice(-this.max));
-    this.primed.add(peerId);
+  prime(scene: SessionScene, peerId: number, messages: ChatMessage[]): void {
+    const key = sessionKey(scene, peerId);
+    this.buckets.set(key, messages.slice(-this.max));
+    this.primed.add(key);
   }
 
-  push(peerId: number, msg: ChatMessage): void {
-    const bucket = this.buckets.get(peerId) ?? [];
+  push(scene: SessionScene, peerId: number, msg: ChatMessage): void {
+    const key = sessionKey(scene, peerId);
+    const bucket = this.buckets.get(key) ?? [];
     bucket.push(msg);
     if (bucket.length > this.max) bucket.splice(0, bucket.length - this.max);
-    this.buckets.set(peerId, bucket);
+    this.buckets.set(key, bucket);
   }
 
   /** Return a shallow-copy snapshot. */
-  get(peerId: number): ChatMessage[] {
-    return [...(this.buckets.get(peerId) ?? [])];
+  get(scene: SessionScene, peerId: number): ChatMessage[] {
+    return [...(this.buckets.get(sessionKey(scene, peerId)) ?? [])];
   }
 
-  reset(peerId?: number): void {
-    if (peerId === undefined) {
+  reset(scene?: SessionScene, peerId?: number): void {
+    if (scene === undefined || peerId === undefined) {
       this.buckets.clear();
       this.primed.clear();
     } else {
-      this.buckets.delete(peerId);
-      this.primed.delete(peerId);
+      const key = sessionKey(scene, peerId);
+      this.buckets.delete(key);
+      this.primed.delete(key);
     }
   }
 }

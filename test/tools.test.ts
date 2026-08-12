@@ -1,6 +1,17 @@
 import { createMockContext, inseg } from "@fraqjs/plugin-mock";
 import type { Context } from "@fraqjs/fraq";
 import type { Tool, ToolSet } from "ai";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { describe, expect, it, vi } from "vitest";
 import { createChatMessage, mergeMessages } from "../src/preprocess/chat.js";
@@ -12,7 +23,9 @@ import { resolveDownloadUrl } from "../src/tools/download.js";
 import { MEMORY_WRITE_TOOLS } from "../src/tools/memory.js";
 import { createMessageTools } from "../src/tools/qq/message.js";
 import { createSystemTools } from "../src/tools/qq/system.js";
+import { createSendTools } from "../src/tools/send.js";
 import type { QQContext } from "../src/tools/types.js";
+import type { DockerSandbox } from "../src/sandbox/docker.js";
 import { FRIEND_ID, GROUP_ID, MEMBER_ID, SELF_ID } from "./fixtures.js";
 
 type ExecutableTool = Tool & {
@@ -41,6 +54,7 @@ function qqContext(
     senderId: MEMBER_ID,
     groupId: GROUP_ID,
     botIsAdmin: false,
+    senderIsMaster: false,
     ...overrides,
   };
 }
@@ -85,7 +99,7 @@ describe("QQ tool permissions", () => {
     const ctx = createMockContext({ selfId: SELF_ID });
     const { scope, create, attach } = fakeScope();
     const tools = buildTools({
-      qq: qqContext(ctx, { botIsAdmin: true }),
+      qq: qqContext(ctx, { botIsAdmin: true, senderIsMaster: true }),
       scope,
     });
     let setNameInput: unknown;
@@ -112,6 +126,39 @@ describe("QQ tool permissions", () => {
     });
     expect(create).not.toHaveBeenCalled();
     expect(attach).not.toHaveBeenCalled();
+  });
+
+  it("does not expose destructive group tools to ordinary members", () => {
+    const ctx = createMockContext({ selfId: SELF_ID });
+    const { scope } = fakeScope();
+    const tools = buildTools({
+      qq: qqContext(ctx, { botIsAdmin: true, senderIsMaster: false }),
+      scope,
+    });
+
+    for (const name of [...dangerousTools, "recall_group_message"])
+      expect(tools).not.toHaveProperty(name);
+  });
+
+  it("rechecks master authorization inside destructive tool execute", async () => {
+    const ctx = createMockContext({ selfId: SELF_ID });
+    const { scope } = fakeScope();
+    const qq = qqContext(ctx, { botIsAdmin: true, senderIsMaster: true });
+    const tools = buildTools({ qq, scope });
+    const setName = vi.fn();
+    const recall = vi.fn();
+    ctx.hookApi("set_group_name", setName);
+    ctx.hookApi("recall_group_message", recall);
+
+    qq.senderIsMaster = false;
+    await expect(
+      execute(tools, "set_group_name", { name: "unauthorized" }),
+    ).resolves.toMatchObject({ ok: false });
+    await expect(
+      execute(tools, "recall_group_message", { messageSeq: 81 }),
+    ).resolves.toMatchObject({ recalled: false });
+    expect(setName).not.toHaveBeenCalled();
+    expect(recall).not.toHaveBeenCalled();
   });
 });
 
@@ -161,7 +208,10 @@ describe("phase execution guard", () => {
   it("allows only the correct real tools in normal and memory phases", async () => {
     const ctx = createMockContext({ selfId: SELF_ID });
     const { scope } = fakeScope();
-    const editPerson = vi.fn().mockResolvedValue({ changed: 1, items: [] });
+    const editPerson = vi.fn().mockResolvedValue({
+      changed: 1,
+      items: [{ content: "must not be returned to the model" }],
+    });
     const memory = { editPerson } as unknown as Memory;
     let phase: "normal" | "memory" = "normal";
     const tools = buildTools({
@@ -194,7 +244,7 @@ describe("phase execution guard", () => {
         personId: MEMBER_ID,
         operations: [{ op: "add", content: "fact" }],
       }),
-    ).resolves.toMatchObject({ ok: true, changed: 1 });
+    ).resolves.toEqual({ ok: true, changed: 1 });
     expect(editPerson).toHaveBeenCalledWith({
       personId: MEMBER_ID,
       operations: [{ op: "add", content: "fact" }],
@@ -219,10 +269,85 @@ describe("phase execution guard", () => {
   });
 });
 
+describe("sandbox artifact sending", () => {
+  it("stages regular workspace files and removes the staged copy after upload", async () => {
+    const root = await mkdtemp(join(tmpdir(), "sakiko-send-test-"));
+    try {
+      await writeFile(join(root, "report.txt"), "safe artifact");
+      const ctx = createMockContext({ selfId: SELF_ID });
+      const sandbox = {
+        workspaceContainerPath: "/workspace",
+        workspaceHostPath: root,
+      } as DockerSandbox;
+      const scope = {
+        getSandbox: vi.fn(async () => sandbox),
+      } as unknown as RunScope;
+      let stagedPath = "";
+      let uploadedContent = "";
+      ctx.hookApi("upload_group_file", async (input) => {
+        stagedPath = fileURLToPath(input.file_uri);
+        uploadedContent = await readFile(stagedPath, "utf8");
+        return { file_id: "uploaded-report" };
+      });
+
+      const result = await execute(
+        createSendTools(qqContext(ctx), scope),
+        "send_file",
+        { path: "/workspace/report.txt" },
+      );
+
+      expect(result).toEqual({ sent: true, fileName: "report.txt" });
+      expect(uploadedContent).toBe("safe artifact");
+      expect(stagedPath).not.toContain(root);
+      await expect(readFile(stagedPath)).rejects.toThrow();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects traversal and symlinks that resolve outside the workspace", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "sakiko-send-test-"));
+    const root = join(parent, "workspace");
+    const outside = join(parent, "secret.txt");
+    try {
+      await writeFile(outside, "host secret");
+      await mkdir(root);
+      await symlink(outside, join(root, "escape.txt"));
+      const ctx = createMockContext({ selfId: SELF_ID });
+      const upload = vi.fn(() => ({ file_id: "should-not-upload" }));
+      ctx.hookApi("upload_group_file", upload);
+      const sandbox = {
+        workspaceContainerPath: "/workspace",
+        workspaceHostPath: root,
+      } as DockerSandbox;
+      const scope = {
+        getSandbox: vi.fn(async () => sandbox),
+      } as unknown as RunScope;
+      const tools = createSendTools(qqContext(ctx), scope);
+
+      await expect(
+        execute(tools, "send_file", {
+          path: "/workspace/../secret.txt",
+        }),
+      ).resolves.toMatchObject({
+        error: expect.stringContaining("/workspace"),
+      });
+      await expect(
+        execute(tools, "send_file", { path: "/workspace/escape.txt" }),
+      ).resolves.toMatchObject({
+        error: expect.stringContaining("/workspace"),
+      });
+      expect(upload).not.toHaveBeenCalled();
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("Milky API parameter mapping", () => {
   it("maps group_id, peer_id, user_id, and message_seq explicitly", async () => {
     const ctx = createMockContext({ selfId: SELF_ID });
-    const qq = qqContext(ctx);
+    const qq = qqContext(ctx, { botIsAdmin: true, senderIsMaster: true });
     const resources = new MessageResources();
     const messageTools = createMessageTools(qq, resources);
     const systemTools = createSystemTools(qq);
@@ -278,7 +403,7 @@ describe("Milky API parameter mapping", () => {
       return {};
     });
     const groupTools = createMessageTools(
-      qqContext(ctx),
+      qqContext(ctx, { botIsAdmin: true, senderIsMaster: true }),
       new MessageResources(),
     );
     const friendTools = createMessageTools(

@@ -4,13 +4,18 @@ import {
   DEFAULT_HARDENING,
   type SandboxHardening,
 } from "./docker.js";
+import {
+  sessionKey,
+  type SessionKey,
+  type SessionScene,
+} from "../session/key.js";
 
 /**
- * Global container registry (module singleton). Reuses ContainerManager per peerId.
+ * Global container registry (module singleton). Reuses ContainerManager per scene + peerId.
  * Used by both App and cleanup (index.ts) to ensure a single source of truth.
  */
 export class ContainerRegistry {
-  private managers = new Map<number, ContainerManager>();
+  private managers = new Map<SessionKey, ContainerManager>();
   /** Global image + hardening (set once at startup from config.sandbox). */
   private image: string;
   private hardening: SandboxHardening;
@@ -26,11 +31,12 @@ export class ContainerRegistry {
     this.hardening = hardening;
   }
 
-  get(peerId: number): ContainerManager {
-    let m = this.managers.get(peerId);
+  get(scene: SessionScene, peerId: number): ContainerManager {
+    const key = sessionKey(scene, peerId);
+    let m = this.managers.get(key);
     if (!m) {
-      m = new ContainerManager(peerId, this.image, this.hardening);
-      this.managers.set(peerId, m);
+      m = new ContainerManager(scene, peerId, this.image, this.hardening);
+      this.managers.set(key, m);
     }
     return m;
   }

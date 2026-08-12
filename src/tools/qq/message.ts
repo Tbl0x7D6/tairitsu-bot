@@ -147,12 +147,23 @@ export function createMessageTools(
     }),
   };
 
-  if (qq.scene === "group" && qq.groupId != null) {
+  if (
+    qq.scene === "group" &&
+    qq.groupId != null &&
+    qq.botIsAdmin &&
+    qq.senderIsMaster
+  ) {
     const groupId = qq.groupId;
     tools.recall_group_message = tool({
       description: "撤回当前群聊中指定 seq 的消息",
       inputSchema: z.object({ messageSeq: z.number().int() }),
       execute: async ({ messageSeq }) => {
+        if (!qq.botIsAdmin || !qq.senderIsMaster) {
+          return {
+            recalled: false,
+            error: "只有本群配置的 Bot 管理员可以撤回群消息",
+          };
+        }
         await qq.client.recall_group_message({
           group_id: groupId,
           message_seq: messageSeq,

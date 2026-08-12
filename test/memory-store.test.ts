@@ -141,6 +141,36 @@ describe("active memory item store", () => {
     );
   });
 
+  it("does not return another session's person memory after a patch", async () => {
+    const { store } = await openStore();
+    await store.patchOwner(
+      "person",
+      "qq:42",
+      [{ op: "add", content: "group B private" }],
+      {
+        sourceSessionKey: "group:200",
+        sourceMessageSeq: 1,
+        visibilitySessionKey: "group:200",
+      },
+    );
+
+    const result = await store.patchOwner(
+      "person",
+      "qq:42",
+      [{ op: "add", content: "group A private" }],
+      {
+        sourceSessionKey: "group:100",
+        sourceMessageSeq: 2,
+        visibilitySessionKey: "group:100",
+      },
+    );
+
+    expect(result.items.map((item) => item.content)).toEqual([
+      "group A private",
+    ]);
+    expect(await store.readOwner("person", "qq:42")).toHaveLength(2);
+  });
+
   it("injects group memory before only the selected recent people", async () => {
     const { config, store } = await openStore();
     config.maxPeople = 1;

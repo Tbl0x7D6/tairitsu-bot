@@ -52,7 +52,7 @@ type Msg = milky.IncomingMessage;
  */
 export class App {
   selfId = 0;
-  private readonly enabledIds: Set<number>;
+  private readonly enabledIds: Set<number> | null;
   private readonly history: HistoryCache;
   private readonly knowledge: KnowledgeRegistry;
   private memory?: Memory;
@@ -113,13 +113,13 @@ export class App {
     const content = extractContent(message.segments);
     const mentioned = isMentioned(message.segments, this.selfId);
 
-    if (!this.history.isPrimed(peerId)) {
+    if (!this.history.isPrimed(scene, peerId)) {
       await this.primeHistory(scene, peerId, message.message_seq);
     }
-    const historySnapshot = this.history.get(peerId);
+    const historySnapshot = this.history.get(scene, peerId);
 
     const triggerMsg = createChatMessage(message);
-    this.history.push(peerId, triggerMsg);
+    this.history.push(scene, peerId, triggerMsg);
 
     if (
       !this.shouldTrigger({
@@ -154,7 +154,7 @@ export class App {
 
     if (senderId === this.selfId) return;
     if (receiverId !== this.selfId) return;
-    if (this.enabledIds.size > 0 && !this.enabledIds.has(groupId)) return;
+    if (this.enabledIds && !this.enabledIds.has(groupId)) return;
     if (!this.config.bot.groupChatEnabled) return;
 
     const message = this.pickNudgeReply(groupId);
@@ -181,9 +181,8 @@ export class App {
     segments: readonly milky.IncomingSegment[];
     mentioned: boolean;
   }): boolean {
-    // Session allowlist: empty set means allow all
-    if (this.enabledIds.size > 0 && !this.enabledIds.has(o.peerId))
-      return false;
+    // No configured session entries means allow all; a configured but empty allowlist denies all.
+    if (this.enabledIds && !this.enabledIds.has(o.peerId)) return false;
     // Scene gate
     if (o.scene === "group" && !this.config.bot.groupChatEnabled) return false;
     if (o.scene === "friend" && !this.config.bot.privateChatEnabled)
@@ -231,7 +230,7 @@ export class App {
       prompt,
     });
 
-    const manager = containerRegistry.get(o.peerId);
+    const manager = containerRegistry.get(o.scene, o.peerId);
     const scope = new RunScope(manager);
     try {
       // Bot's own group authority (admin/owner?) decides whether group-management tools mount and
@@ -250,6 +249,7 @@ export class App {
         senderId: o.senderId,
         groupId: o.groupId,
         botIsAdmin,
+        senderIsMaster: botIsAdmin && masters.has(o.senderId),
       };
       const phase: MutableAgentPhase = { value: "normal" };
       const recentPeople = this.recentPeople(
@@ -942,9 +942,9 @@ export class App {
         )
         .map(createChatMessage);
       msgs.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
-      this.history.prime(peerId, msgs);
+      this.history.prime(scene, peerId, msgs);
     } catch {
-      this.history.markPrimed(peerId); // mark even on failure to avoid retrying every message
+      this.history.markPrimed(scene, peerId); // mark even on failure to avoid retrying every message
     }
   }
 }

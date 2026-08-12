@@ -64,9 +64,8 @@ export interface BuildToolsOptions {
 /**
  * Compute a tools dictionary for the current session on-the-fly:
  * - Sandbox / container switch / system info / history: always available
- * - Group chat: group info / member list / recall / send images/files
- * - Group chat + bot is admin/owner: group management (rename/kick/mute)
- * - Group chat + bot is admin/owner + session masters configured: obedience instruction injected into prompt
+ * - Group chat: group info / member list / send images/files
+ * - Group chat + bot is admin/owner + triggering sender is a configured master: recall and group management
  * groupId/senderId are injected by each factory via closure; they don't appear in LLM schema.
  */
 export function buildTools({
@@ -91,7 +90,7 @@ export function buildTools({
     ...createMessageTools(qq, messageResources),
     ...createSendTools(qq, scope),
     ...createDownloadFileTool(qq, scope, messageResources),
-    ...(qq.botIsAdmin ? createGroupAdminTools(qq) : {}),
+    ...(qq.botIsAdmin && qq.senderIsMaster ? createGroupAdminTools(qq) : {}),
     ...(memory && triggerSeq !== undefined
       ? createMemoryTools(
           memory,

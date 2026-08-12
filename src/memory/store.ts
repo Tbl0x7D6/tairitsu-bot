@@ -218,6 +218,12 @@ export class MemoryStore {
           .selectAll()
           .where("owner_type", "=", ownerType)
           .where("owner_key", "=", ownerKey)
+          .where((eb) =>
+            eb.or([
+              eb("visibility_session_key", "=", GLOBAL_VISIBILITY),
+              eb("visibility_session_key", "=", context.visibilitySessionKey),
+            ]),
+          )
           .orderBy("pinned", "desc")
           .orderBy("updated_at", "desc")
           .execute()

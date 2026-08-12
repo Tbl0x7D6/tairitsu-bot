@@ -8,6 +8,7 @@ import {
   unlinkSync,
   existsSync,
 } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import type { ObsEvent } from "./events.js";
 import type { ObsStore } from "./store.js";
 
@@ -37,8 +38,13 @@ export class JsonlLog {
         return;
       }
     }
+    const file = resolveRunLogPath(this.dir, e.runId);
+    if (!file) {
+      this.reportError(new Error("invalid observability run id path"));
+      return;
+    }
     try {
-      appendFileSync(`${this.dir}/${e.runId}.jsonl`, JSON.stringify(e) + "\n", {
+      appendFileSync(file, JSON.stringify(e) + "\n", {
         encoding: "utf8",
         mode: 0o600,
       });
@@ -98,7 +104,8 @@ export function replayEvents(store: ObsStore, events: ObsEvent[]): number {
 /** Delete a run's persisted file (called during manual delete). Returns whether deletion succeeded. */
 export function deleteLog(dir: string, runId: string): boolean {
   try {
-    const file = `${dir}/${runId}.jsonl`;
+    const file = resolveRunLogPath(dir, runId);
+    if (!file) return false;
     if (existsSync(file)) {
       unlinkSync(file);
       return true;
@@ -107,6 +114,16 @@ export function deleteLog(dir: string, runId: string): boolean {
     /* ignore */
   }
   return false;
+}
+
+/** Resolve one run log beneath dataDir. API validation is the first line of defense;
+ * this containment check protects every persistence caller independently. */
+function resolveRunLogPath(dir: string, runId: string): string | null {
+  const root = resolve(dir);
+  const file = resolve(root, `${runId}.jsonl`);
+  const child = relative(root, file);
+  if (!child || child === ".." || child.startsWith(`..${sep}`)) return null;
+  return isAbsolute(child) ? null : file;
 }
 
 /** Delete jsonl files with mtime older than now - ttlDays; return count deleted. */

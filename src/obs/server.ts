@@ -15,8 +15,9 @@ import type { ObsEvent, ObsRun } from "./events.js";
 const SSE_RETRY_MS = 2_000;
 const SSE_HEARTBEAT_MS = 15_000;
 
+const runIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/);
 const bulkDeleteBody = z
-  .object({ runIds: z.array(z.string().min(1).max(200)).max(5_000) })
+  .object({ runIds: z.array(runIdSchema).max(5_000) })
   .strict();
 const memoryItemsBody = z
   .object({
@@ -137,7 +138,10 @@ function registerRoutes(
     return run ? c.json(run) : c.json({ error: "not found" } as const, 404);
   });
   app.delete("/api/runs/:runId", (c) => {
-    const runId = c.req.param("runId");
+    const parsed = runIdSchema.safeParse(c.req.param("runId"));
+    if (!parsed.success)
+      return c.json({ error: "invalid run id" } as const, 400);
+    const runId = parsed.data;
     const deleted = obs.deleteRun(runId);
     return deleted
       ? c.json({ deleted, runId })
