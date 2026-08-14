@@ -203,8 +203,13 @@ export class App {
     segments: readonly milky.IncomingSegment[];
     mentioned: boolean;
   }): boolean {
-    // No configured session entries means allow all; a configured but empty allowlist denies all.
-    if (this.enabledIds && !this.enabledIds.has(o.peerId)) return false;
+    // Session entries form a group allowlist; private chats are controlled separately below.
+    if (
+      o.scene === "group" &&
+      this.enabledIds &&
+      !this.enabledIds.has(o.peerId)
+    )
+      return false;
     // Scene gate
     if (o.scene === "group" && !this.config.bot.groupChatEnabled) return false;
     if (o.scene === "friend" && !this.config.bot.privateChatEnabled)

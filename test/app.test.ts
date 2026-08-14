@@ -97,7 +97,7 @@ describe("message trigger gates", () => {
     ).toBe(true);
   });
 
-  it("denies all sessions when session entries exist but all are disabled", async () => {
+  it("allows private chats regardless of the group session allowlist", async () => {
     const model = createFixedModel();
     const config = createTestConfig(model, {
       sessions: { [FRIEND_ID]: { enabled: false } },
@@ -105,6 +105,21 @@ describe("message trigger gates", () => {
     const { ctx } = await harness({ model, config });
 
     await ctx.mock.receiveFriend({ userId: FRIEND_ID }, [inseg.text("你好")]);
+
+    await vi.waitFor(() => expect(model.doStreamCalls).toHaveLength(1));
+  });
+
+  it("denies groups that are not enabled in the session allowlist", async () => {
+    const model = createFixedModel();
+    const config = createTestConfig(model, {
+      sessions: { [GROUP_ID]: { enabled: false } },
+    });
+    const { ctx } = await harness({ model, config });
+
+    await ctx.mock.receiveGroup({ groupId: GROUP_ID, userId: MEMBER_ID }, [
+      inseg.mention(SELF_ID, "test-bot"),
+      inseg.text("你好"),
+    ]);
 
     await vi.waitFor(() =>
       expect(
