@@ -44,6 +44,7 @@
     "dockerode": "^5.0.1",
     "hono": "4.12.31",
     "kysely": "^0.29.4",
+    "node-napcat-ts": "^0.4.25",
     "react": "^19.2.8",
     "tar-stream": "^3.2.0",
     "zod": "^4.4.3"
@@ -65,11 +66,13 @@
     "@types/node": "^26.0.1",
     "@types/react": "^19.2.18",
     "@types/tar-stream": "^3.1.4",
+    "@types/ws": "^8.18.2",
     "lint-staged": "^17.0.8",
     "prettier": "^3.9.4",
     "simple-git-hooks": "^2.13.1",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.10",
+    "ws": "^8.23.1"
   }
 }
