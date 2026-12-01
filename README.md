@@ -1,11 +1,11 @@
 # Tairitsu-bot
 
-LLM-powered QQ chatbot based on **fraq** (Milky protocol) + **Vercel AI SDK** (`ToolLoopAgent`) + **Docker sandbox**.
+LLM-powered QQ chatbot speaking **OneBot v11** on top of the **fraq** kernel + **Vercel AI SDK** (`ToolLoopAgent`) + **Docker sandbox**.
 
 ## Architecture
 
 ```
-QQ ─(milky)→ fraq Context ─ ctx.on("message_receive") → App.handle
+QQ ─(OneBot v11)→ src/onebot (HTTP actions + forward WS events) → fraq Context ─ ctx.on("message_receive") → App.handle
   Gate (scene/@/enabled) → preprocess (multi-user merge) → buildTools (by scene/permissions)
   → ToolLoopAgent(AiService.model) ─ runner consumes fullStream → obs events
     Tools: read/write/bash (Docker sandbox) · QQ (info/history/recall/admin) · send/upload
@@ -39,8 +39,10 @@ Create `config.json` at project root:
 
 ```json
 {
-  "baseUrl": "http://localhost:3000",
-  "accessToken": "<fraq access token>",
+  "onebot": {
+    "wsUrl": "ws://127.0.0.1:3001/",
+    "accessToken": "<access token configured in the OneBot implementation>"
+  },
   "ai": {
     "providers": {
       "deepseek": { "sdk": "@ai-sdk/deepseek", "models": ["deepseek-v4-pro"] }
@@ -189,17 +191,37 @@ API clients send `Authorization: Bearer <token>`. In a browser, use `dashboard` 
 
 Naive UI is pinned to 2.44.1. Run `pnpm docs:naive-ui` to cache the matching Chinese guides, component API docs, and demos under `.cache/naive-ui-docs/`; see `docs/naive-ui.md` for the component mapping.
 
+## Protocol (OneBot v11)
+
+The bot is an OneBot v11 client built on **`node-napcat-ts`**: actions and events share one forward WebSocket (the SDK correlates actions by `echo`), so the implementation only needs its WebSocket server — no HTTP API server is required.
+
+Configure the implementation (NapCat, LLOneBot, go-cqhttp, …) to expose
+
+- a forward WebSocket endpoint (default `ws://127.0.0.1:3001/`),
+- the same `access_token` value used in `config.json.onebot.accessToken` (sent as `?access_token=`).
+
+`src/onebot/` is the adapter layer and the only place protocol fields are translated:
+
+- `types.ts` / `cq.ts` — OneBot v11 wire types and CQ-code parsing (defensive: the SDK normalises string frames, but history responses stay in CQ format).
+- `inbound.ts` — `message` / `notice` / `request` / `meta_event` events into the kernel's internal event model.
+- `actions.ts` — endpoint mapping (`send_group_msg`, `get_group_msg_history`, `set_group_ban`, …).
+- `transport.ts` — `NapCatTransport`: the `node-napcat-ts` socket, connect guard and event dispatch; reconnection is owned by the framework registry (`onebot.reconnect`), so SDK-internal reconnect stays off.
+- `client.ts` — `callApi`/`start` bridge between the framework kernel and the transport.
+- `index.ts` — `createOneBotContext()`, used by `src/index.ts`.
+
+See `docs/onebot-migration.md` for the full event/endpoint mapping table, the configuration diff, and the verification checklist.
+
 ## Tone Pass
 
 After the main agent produces a draft, a second fast model (non-thinking, low temperature) rewrites it in-character and optionally splits it into multiple messages. Configure via `config.tone`: model, temperature, max messages, segment gap, forward threshold for long group replies.
 
-When `bot.nudgeOnTrigger` is enabled, a triggering friend or group member is nudged before the agent run starts. Nudge delivery is best-effort and does not cancel the run on a Milky error.
+When `bot.nudgeOnTrigger` is enabled, a triggering friend or group member is nudged before the agent run starts. Nudge delivery is best-effort and does not cancel the run on a protocol error.
 
-When `security.auditEnabled` is enabled, the main agent's raw draft is passed to an isolated, tool-free structured audit using `security.auditModel` before tone starts. Audit model errors, timeouts, missing aliases, and invalid structured responses fail closed; the bot replies only with `seg.face(security.auditBlockedFaceId)`. Once the raw draft passes, tone is trusted and may stream or package its rewritten output without a second audit. Tone-disabled and raw fallback paths reuse the already-approved draft. The default blocked face is QQ face ID `32`; choose any Milky-compatible face ID in configuration.
+When `security.auditEnabled` is enabled, the main agent's raw draft is passed to an isolated, tool-free structured audit using `security.auditModel` before tone starts. Audit model errors, timeouts, missing aliases, and invalid structured responses fail closed; the bot replies only with `seg.face(security.auditBlockedFaceId)`. Once the raw draft passes, tone is trusted and may stream or package its rewritten output without a second audit. Tone-disabled and raw fallback paths reuse the already-approved draft. The default blocked face is QQ face ID `32`; choose any face ID your OneBot v11 implementation accepts.
 
 ## Persistence layers
 
-- `@fraqjs/plugin-message-store` stores raw Milky messages in the shared SQLite database. It serves local `get_message` and `get_history_messages` lookups first, refreshes temporary resource URLs on read, and falls back to Milky when no local row exists. The default retention is 30 days.
+- `@fraqjs/plugin-message-store` stores raw messages in the shared SQLite database. It serves local `get_message` and `get_history_messages` lookups first, refreshes temporary resource URLs on read, and falls back to the OneBot v11 implementation when no local row exists. The default retention is 30 days.
 - `HistoryCache` remains the in-process rolling prompt cache. It isolates each active peer and avoids rebuilding the prompt on every message.
 - `src/memory/` stores explicit long-term items owned by either a person (`qq:<id>`) or a group session (`group:<id>`). After the normal reply is delivered, the same main Agent continues with a fixed maintenance prompt; execute-time guards allow only memory tools in that phase. Group memory is injected first, followed by memory for people present in the recent context window.
 - Tool calls, model messages, and other agent-internal history belong to the observability store under `data/obs/`; they are not written to MessageStore.
