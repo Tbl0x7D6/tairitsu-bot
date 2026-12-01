@@ -1,11 +1,12 @@
-import { Context } from "@fraqjs/fraq";
 import { loadConfig } from "./config.js";
 import { startBot, bootObs } from "./bot.js";
 import { containerRegistry } from "./sandbox/registry.js";
+import { createOneBotContext } from "./onebot/index.js";
 
 const config = loadConfig();
-const ctx = Context.fromUrl(config.baseUrl, {
-  accessToken: config.accessToken,
+// Protocol transport: OneBot v11 HTTP actions + forward WebSocket events.
+const ctx = createOneBotContext(config.onebot, {
+  reconnect: config.onebot.reconnect,
 });
 // Sandbox image + hardening: pass through once at startup.
 const { image: sandboxImage, ...sandboxHardening } = config.sandbox;
@@ -13,7 +14,7 @@ containerRegistry.configure(sandboxImage, sandboxHardening);
 const obs = bootObs(config);
 let app: Awaited<ReturnType<typeof startBot>> | undefined;
 
-// Graceful shutdown: stop Fraq services (including SQLite) and clean up containers.
+// Graceful shutdown: stop framework services (including SQLite) and clean up containers.
 let cleaning = false;
 const cleanup = async () => {
   if (cleaning) return;

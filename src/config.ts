@@ -1,6 +1,38 @@
 import { readFileSync } from "node:fs";
 import type { AiPluginOptions } from "@fraqjs/plugin-ai";
 
+// Protocol transport (OneBot v11)
+
+/**
+ * OneBot v11 transport configuration.
+ *
+ * Actions and events share one forward WebSocket (node-napcat-ts correlates
+ * actions by `echo`), so the implementation only needs its WebSocket server.
+ */
+export interface OneBotConfig {
+  /** OneBot v11 forward WebSocket URL, e.g. "ws://127.0.0.1:3001/". */
+  wsUrl: string;
+  /** access_token, passed to the implementation as `?access_token=`. */
+  accessToken?: string;
+  /** Action (API) timeout (ms), forwarded to the SDK `apiTimeout`. Default 15000. */
+  timeoutMs: number;
+  /** Connect guard (ms): the SDK connect call only resolves on open. Default 15000. */
+  connectTimeoutMs: number;
+  /** Group profile cache TTL (ms) used while converting inbound messages. Default 10 minutes. */
+  groupInfoTtlMs: number;
+  /** Event-source reconnect backoff, owned by the framework registry. */
+  reconnect: {
+    initialDelayMs: number;
+    maxDelayMs: number;
+  };
+}
+
+export type RawOneBotConfig = Partial<Omit<OneBotConfig, "reconnect">> & {
+  reconnect?: Partial<OneBotConfig["reconnect"]>;
+  /** @deprecated HTTP API root of the previous transport; rejected with a hint. */
+  httpUrl?: string;
+};
+
 // Session configuration
 
 export const NUDGE_REPLY_WEIGHT_TOTAL = 1000;
@@ -50,7 +82,7 @@ export interface BotConfig {
   botName: string;
   privateChatEnabled: boolean;
   groupChatEnabled: boolean;
-  /** Send a Milky nudge to the triggering user before starting an agent run. */
+  /** Send a poke (OneBot v11 `group_poke`/`friend_poke`) to the triggering user before an agent run. */
   nudgeOnTrigger: boolean;
 }
 
@@ -76,7 +108,7 @@ export interface ToneConfig {
   separator: string;
   /** Max segment count; excess segments are merged into the last one to avoid flooding. Default 4. */
   maxSegments: number;
-  /** Min interval between consecutive sends (ms), prevents milky/QQ rate limiting. Default 500. */
+  /** Min interval between consecutive sends (ms), prevents protocol/QQ rate limiting. Default 500. */
   minSegmentGapMs: number;
   /** Only the first message quotes the trigger message; subsequent messages are bare. Default true. */
   quoteFirstOnly: boolean;
@@ -107,7 +139,7 @@ export interface MessageStoreConfig {
   autoFlush: {
     enabled: boolean;
     intervalMinutes: number;
-    /** Retention window for raw Milky messages. */
+    /** Retention window for raw protocol messages. */
     maxAgeDays: number;
   };
 }
@@ -224,8 +256,7 @@ export interface ObsConfig {
 }
 
 export interface AppConfig {
-  baseUrl: string;
-  accessToken?: string;
+  onebot: OneBotConfig;
   sessions: Record<string, SessionEntry>;
   ai: AiPluginOptions;
   thinking: Record<string, ThinkingPreset>;
@@ -246,6 +277,13 @@ export interface AppConfig {
 // Default values
 
 const DEFAULTS = {
+  onebot: {
+    wsUrl: "ws://127.0.0.1:3001/",
+    timeoutMs: 15_000,
+    connectTimeoutMs: 15_000,
+    groupInfoTtlMs: 600_000,
+    reconnect: { initialDelayMs: 1_000, maxDelayMs: 30_000 },
+  },
   bot: {
     botName: "tairitsu",
     privateChatEnabled: true,
@@ -325,7 +363,11 @@ const DEFAULTS = {
 // Config loading
 
 interface RawConfig {
+  /** OneBot v11 transport (replaces the former Milky `baseUrl`/`accessToken` pair). */
+  onebot?: RawOneBotConfig;
+  /** @deprecated Milky HTTP base URL; rejected with a migration hint. */
   baseUrl?: string;
+  /** @deprecated Milky access token; rejected with a migration hint. */
   accessToken?: string;
   sessions?: Record<string, SessionEntry>;
   ai?: AiPluginOptions;
@@ -367,6 +409,7 @@ export function resolveConfig(raw: RawConfig): AppConfig {
   };
   validateKnowledgeConfigs(sessions, knowledge);
   validateWebSearchConfig(webSearch);
+  const onebot = resolveOneBotConfig(raw);
   const database: DatabaseConfig = { ...DEFAULTS.database, ...raw.database };
   const messageStore: MessageStoreConfig = {
     ...DEFAULTS.messageStore,
@@ -449,8 +492,7 @@ export function resolveConfig(raw: RawConfig): AppConfig {
       "config.json: obs.authToken is required when obs.bind is not loopback",
     );
   return {
-    baseUrl: raw.baseUrl ?? "http://localhost:3000",
-    accessToken: raw.accessToken,
+    onebot,
     sessions,
     ai,
     thinking: raw.thinking ?? {
@@ -559,6 +601,54 @@ function validateRuntimeConfig(config: {
   )
     throw new Error(
       "config.json: obs.webDist must be null or a non-empty string",
+    );
+}
+
+function resolveOneBotConfig(raw: RawConfig): OneBotConfig {
+  if (raw.baseUrl !== undefined || raw.accessToken !== undefined)
+    throw new Error(
+      "config.json: baseUrl/accessToken 已迁移到 OneBot v11 配置块 onebot.wsUrl / onebot.accessToken",
+    );
+  if (raw.onebot?.httpUrl !== undefined)
+    throw new Error(
+      "config.json: onebot.httpUrl 已移除：node-napcat-ts 通过 WebSocket 承载动作与事件，请只配置 onebot.wsUrl",
+    );
+  const onebot: OneBotConfig = {
+    wsUrl: raw.onebot?.wsUrl ?? DEFAULTS.onebot.wsUrl,
+    accessToken: raw.onebot?.accessToken?.trim() || undefined,
+    timeoutMs: raw.onebot?.timeoutMs ?? DEFAULTS.onebot.timeoutMs,
+    connectTimeoutMs:
+      raw.onebot?.connectTimeoutMs ?? DEFAULTS.onebot.connectTimeoutMs,
+    groupInfoTtlMs:
+      raw.onebot?.groupInfoTtlMs ?? DEFAULTS.onebot.groupInfoTtlMs,
+    reconnect: {
+      ...DEFAULTS.onebot.reconnect,
+      ...raw.onebot?.reconnect,
+    },
+  };
+  validateOneBotConfig(onebot);
+  return onebot;
+}
+
+function validateOneBotConfig(config: OneBotConfig): void {
+  if (!/^wss?:\/\//.test(config.wsUrl))
+    throw new Error(
+      'config.json: onebot.wsUrl must start with "ws://" or "wss://"',
+    );
+  requirePositiveInteger(config.timeoutMs, "onebot.timeoutMs");
+  requirePositiveInteger(config.connectTimeoutMs, "onebot.connectTimeoutMs");
+  requireNonNegativeInteger(config.groupInfoTtlMs, "onebot.groupInfoTtlMs");
+  requirePositiveInteger(
+    config.reconnect.initialDelayMs,
+    "onebot.reconnect.initialDelayMs",
+  );
+  requirePositiveInteger(
+    config.reconnect.maxDelayMs,
+    "onebot.reconnect.maxDelayMs",
+  );
+  if (config.reconnect.maxDelayMs < config.reconnect.initialDelayMs)
+    throw new Error(
+      "config.json: onebot.reconnect.maxDelayMs must be >= onebot.reconnect.initialDelayMs",
     );
 }
 
