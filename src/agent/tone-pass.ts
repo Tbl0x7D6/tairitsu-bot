@@ -73,7 +73,7 @@ export async function* segmentStream(
  *   outputs the separator (low latency).
  * - Segments are split via async generator; for-await backpressure naturally throttles
  *   "pull from model" when "send to QQ" is slow.
- * - Enforce minSegmentGapMs between segments to avoid milky/QQ rate limits.
+ * - Enforce minSegmentGapMs between segments to avoid protocol/QQ rate limits.
  * - maxSegments cap: first (maxSegments-1) sent immediately; remainder merged into last.
  *
  * Fault tolerance: any failure in tone pass falls back to "raw draft single send" —
