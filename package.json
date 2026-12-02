@@ -14,11 +14,12 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "docs:naive-ui": "node scripts/dump-naive-ui-docs.mjs",
     "web:dev": "pnpm -C web dev",
-    "web:build": "pnpm -C web build",
-    "web:test": "pnpm -C web test",
-    "web:typecheck": "pnpm -C web typecheck",
+    "web:build": "node scripts/ensure-web-deps.mjs && pnpm -C web build",
+    "web:test": "node scripts/ensure-web-deps.mjs && pnpm -C web test",
+    "web:typecheck": "node scripts/ensure-web-deps.mjs && pnpm -C web typecheck",
     "sandbox:build": "docker build -t tairitsu-sandbox:latest sandbox/",
-    "prepare": "simple-git-hooks"
+    "prepare": "simple-git-hooks",
+    "web:install": "pnpm -C web install"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm test && pnpm lint-staged"
