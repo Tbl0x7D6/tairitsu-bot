@@ -149,6 +149,52 @@ describe("self-implemented OneBot v11 WebSocket transport", () => {
     await subscription.stop();
   });
 
+  it("waits for the socket while start() is still connecting", async () => {
+    const harness = await startServer((frame) =>
+      frame.action === "get_login_info"
+        ? { user_id: SELF_ID, nickname: "bot" }
+        : {},
+    );
+    // ctx.start() does not await event sources, so actions must wait for the socket.
+    const starting = harness.transport.start(() => {});
+    const firstCall = harness.transport.call("get_login_info");
+    const [, result] = await Promise.all([starting, firstCall]);
+    expect(result).toEqual({ user_id: SELF_ID, nickname: "bot" });
+    const subscription = await starting;
+    await subscription.stop();
+  });
+
+  it("resolves actions issued from inside an event handler", async () => {
+    const harness = await startServer((frame) =>
+      frame.action === "get_login_info"
+        ? { user_id: SELF_ID, nickname: "bot" }
+        : {},
+    );
+    const seen: unknown[] = [];
+    const subscription = await harness.transport.start(async (raw) => {
+      seen.push(raw);
+      // Mimics the inbound converter, which queries group/profile data while
+      // converting an event; the response must not queue behind this handler.
+      seen.push(await harness.transport.call("get_login_info"));
+    });
+
+    harness.push({
+      post_type: "message",
+      time: 1_700_000_000,
+      self_id: SELF_ID,
+      message_type: "private",
+      sub_type: "friend",
+      message_id: 5,
+      user_id: 20_001,
+      sender: { user_id: 20_001, nickname: "好友" },
+      message: [{ type: "text", data: { text: "hi" } }],
+    });
+
+    await waitFor(() => seen.length === 2);
+    expect(seen[1]).toEqual({ user_id: SELF_ID, nickname: "bot" });
+    await subscription.stop();
+  });
+
   it("maps failed envelopes onto errors", async () => {
     const harness = await startServer(() => undefined);
     const subscription = await harness.transport.start(() => {});
@@ -238,7 +284,7 @@ describe("self-implemented OneBot v11 WebSocket transport", () => {
     const subscription = await harness.transport.start(() => {});
 
     const pending = harness.transport.call("get_login_info");
-    const expectation = expect(pending).rejects.toThrow(/连接已关闭/);
+    const expectation = expect(pending).rejects.toThrow(/已断开|连接已关闭/);
     await subscription.stop();
     await expectation;
   });

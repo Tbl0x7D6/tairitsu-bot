@@ -219,17 +219,11 @@ pnpm build          # tsc + web 构建
   拉取失败时用占位值（`group_name=""`），不影响回复链路。
 - 文件/图片：`file://` 引用统一转 `base64://`，避免实现端与 bot 不同机/不同容器时路径失效
   （代价是请求体变大，大文件上传受实现侧限制）。
-- 启动顺序：动作与事件共用一条 WebSocket，而它只在 `ctx.start()` 时连接，因此
-  `get_login_info()` 排在 `ctx.start()` 之后；`App` 同时从每个事件的 `self_id` 学习自身账号，
-  启动窗口内到达的事件不会被当成"别人发的消息"误处理。
-- 动作失败：传输层把 `status=failed` 或 `retcode∉{0,1}` 的响应归一化为
-  `OneBot v11 action <name> failed with retcode <n>: <message>`，上层（tone/工具/记忆）
-  沿用原有错误处理与降级路径。
-- 连接生命周期：传输层用 open/error/close + `connectTimeoutMs` 判定连接结果，失败即抛错让
-  框架 registry 退避重连；连接关闭时挂起的动作会被立即拒绝，避免请求悬挂。
-- 合并转发：先用 OneBot 规范字段 `messages` 承载 node 列表，失败再回退部分实现使用的
-  `message`；`prompt`/`summary` 附在首个 node 上。
-- 转发内容：`get_forward_msg` 在不同实现下返回「node 形」或「消息形」，适配层两种都接受。
+- 启动顺序：动作与事件共用一条 WebSocket，而框架 `ctx.start()` **不会等待**事件源连接完成，
+  因此传输层让 `call()` 等待 socket open（上限 `connectTimeoutMs`），`get_login_info()` 才能真正
+  取到账号；同时 `App` 从每个事件的 `self_id` 学习自身账号，启动窗口内的事件不会被误判。
+- 事件串行、响应直通：入站事件按到达顺序串行分发给内核（避免并发改写历史缓存），但**动作响应不走
+  该队列**——内核在转换消息时会同步调用 `get_msg`/`get_group_info`，若响应也排队会互相阻塞直到超时。
 
 **未覆盖 / 已知差异**：
 

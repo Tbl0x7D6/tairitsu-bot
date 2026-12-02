@@ -103,6 +103,8 @@ export class WebSocketTransport implements OneBotTransport {
   private socket?: WebSocketLike;
   private opened = false;
   private echoCounter = 0;
+  /** Resolves when the socket opens, rejects when it fails or closes. */
+  private connection?: Promise<void>;
 
   constructor(options: WebSocketTransportOptions) {
     this.wsUrl = options.wsUrl;
@@ -128,9 +130,23 @@ export class WebSocketTransport implements OneBotTransport {
     action: string,
     params: Record<string, unknown> = {},
   ): Promise<unknown> {
+    // The framework starts event sources without awaiting them, so an action issued
+    // right after ctx.start() must wait for the socket instead of failing.
+    const connection = this.connection;
+    if (!connection)
+      throw new Error(
+        `OneBot v11 action ${action} 失败：WebSocket 尚未连接（传输层未启动）`,
+      );
+    try {
+      await connection;
+    } catch (error) {
+      throw new Error(
+        `OneBot v11 action ${action} 失败：${(error as Error).message}`,
+      );
+    }
     const socket = this.socket;
     if (!socket || !this.opened)
-      throw new Error(`OneBot v11 action ${action} 失败：WebSocket 尚未连接`);
+      throw new Error(`OneBot v11 action ${action} 失败：WebSocket 已断开`);
     if (socket.readyState !== undefined && socket.readyState !== WS_OPEN)
       throw new Error(`OneBot v11 action ${action} 失败：WebSocket 已断开`);
 
@@ -164,6 +180,14 @@ export class WebSocketTransport implements OneBotTransport {
     const socket = this.createSocket(url);
     this.socket = socket;
     this.opened = false;
+    let resolveConnection: () => void = () => {};
+    let rejectConnection: (error: Error) => void = () => {};
+    const connection = new Promise<void>((resolve, reject) => {
+      resolveConnection = resolve;
+      rejectConnection = reject;
+    });
+    connection.catch(() => {});
+    this.connection = connection;
     let stopped = false;
     let closedSettled = false;
     let settleClosed: (error?: Error) => void = () => {};
@@ -192,22 +216,25 @@ export class WebSocketTransport implements OneBotTransport {
     socket.addEventListener("message", (event) => {
       const frame = readFrame(event);
       if (frame === undefined) return;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(frame);
+      } catch (error) {
+        this.log("OneBot v11 事件不是合法 JSON", error);
+        return;
+      }
+      if (!isRecord(parsed)) return;
+      const echo = parsed.echo;
+      if (echo !== undefined && echo !== null) {
+        // Action responses must never queue behind events: handlers await actions
+        // (get_msg / get_group_info) while converting a message, so queuing the
+        // response would deadlock until the action timeout.
+        this.settle(String(echo), parsed);
+        return;
+      }
       queue = queue
         .then(async () => {
           if (stopped) return;
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(frame);
-          } catch (error) {
-            this.log("OneBot v11 事件不是合法 JSON", error);
-            return;
-          }
-          if (!isRecord(parsed)) return;
-          const echo = parsed.echo;
-          if (echo !== undefined && echo !== null) {
-            this.settle(String(echo), parsed);
-            return;
-          }
           await onEvent(parsed);
         })
         .catch((error) => this.log("处理 OneBot v11 事件失败", error));
@@ -215,11 +242,13 @@ export class WebSocketTransport implements OneBotTransport {
 
     socket.addEventListener("open", () => {
       this.opened = true;
+      resolveConnection();
     });
     socket.addEventListener("close", (event) => {
       this.opened = false;
       this.socket = undefined;
       const code = isRecord(event) ? Number(event.code ?? 0) : 0;
+      rejectConnection(new Error(`OneBot v11 WebSocket 已关闭 (code=${code})`));
       failPending("连接已关闭");
       if (stopped) {
         settleClosed();
@@ -264,6 +293,7 @@ export class WebSocketTransport implements OneBotTransport {
       ]);
     } catch (error) {
       stopped = true;
+      rejectConnection(error as Error);
       settleClosed(error as Error);
       try {
         socket.close();
@@ -279,6 +309,7 @@ export class WebSocketTransport implements OneBotTransport {
       closed,
       stop: () => {
         stopped = true;
+        rejectConnection(new Error("OneBot v11 WebSocket 已关闭 (stop)"));
         failPending("连接已关闭");
         try {
           socket.close(1000, "shutdown");

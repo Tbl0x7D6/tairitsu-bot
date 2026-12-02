@@ -37,6 +37,45 @@ class StrictTransport implements OneBotTransport {
   }
 }
 
+/** Transport whose socket opens only when the test releases it. */
+class SlowTransport implements OneBotTransport {
+  readonly name = "slow";
+  started = false;
+  readonly calls: string[] = [];
+  private release: () => void = () => {};
+  private readonly connected = new Promise<void>((resolve) => {
+    this.release = resolve;
+  });
+
+  private settleClosed: () => void = () => {};
+
+  async start(): Promise<TransportSubscription> {
+    this.started = true;
+    await this.connected;
+    const closed = new Promise<void>((resolve) => {
+      this.settleClosed = resolve;
+    });
+    return { closed, stop: () => this.settleClosed() };
+  }
+
+  async call(
+    action: string,
+    _params: Record<string, unknown> = {},
+  ): Promise<unknown> {
+    if (!this.started)
+      throw new Error(`OneBot v11 action ${action} 失败：WebSocket 尚未连接`);
+    await this.connected;
+    this.calls.push(action);
+    if (action === "get_login_info")
+      return { user_id: SELF_ID, nickname: "test-bot" };
+    return {};
+  }
+
+  open(): void {
+    this.release();
+  }
+}
+
 describe("OneBot v11 startup ordering", () => {
   it("connects the transport before calling get_login_info", async () => {
     const transport = new StrictTransport();
@@ -53,6 +92,29 @@ describe("OneBot v11 startup ordering", () => {
       expect(transport.started).toBe(true);
       expect(transport.calls).toEqual(["get_login_info"]);
       expect(app.selfId).toBe(SELF_ID);
+    } finally {
+      await ctx.stop();
+    }
+  });
+
+  it("waits for the socket instead of failing startup", async () => {
+    const transport = new SlowTransport();
+    const client = new OneBot11Client({
+      wsUrl: "ws://127.0.0.1:1/",
+      transport,
+    });
+    const ctx = Context.fromClient(asMilkyClient(client), {
+      reconnect: { initialDelayMs: 10, maxDelayMs: 20 },
+    });
+    const config = createTestConfig(createFixedModel());
+    try {
+      // ctx.start() resolves before the event source is connected.
+      const starting = startBot(ctx, config, new Obs());
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      transport.open();
+      const app = await starting;
+      expect(app.selfId).toBe(SELF_ID);
+      expect(transport.calls).toEqual(["get_login_info"]);
     } finally {
       await ctx.stop();
     }
