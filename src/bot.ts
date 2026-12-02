@@ -69,10 +69,18 @@ export async function startBot(
       getMemory: () => app.memorySystem,
     });
   }
-  await app.setup();
   ctx.on("message_receive", app.handle);
   ctx.on("group_nudge", app.handleGroupNudge);
+  // Actions travel over the same WebSocket as events, so the context (and with it
+  // the transport) must be up before get_login_info() runs; App.handle() waits for
+  // the resulting selfId, so early events are not handled with selfId === 0.
   await ctx.start();
+  try {
+    await app.setup();
+  } catch (error) {
+    await ctx.stop().catch(() => undefined);
+    throw error;
+  }
   return app;
 }
 

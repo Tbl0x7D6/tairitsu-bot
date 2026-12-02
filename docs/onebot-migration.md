@@ -219,6 +219,9 @@ pnpm build          # tsc + web 构建
   拉取失败时用占位值（`group_name=""`），不影响回复链路。
 - 文件/图片：`file://` 引用统一转 `base64://`，避免实现端与 bot 不同机/不同容器时路径失效
   （代价是请求体变大，大文件上传受实现侧限制）。
+- 启动顺序：动作与事件共用一条 WebSocket，而它只在 `ctx.start()` 时连接，因此
+  `get_login_info()` 排在 `ctx.start()` 之后；`App` 同时从每个事件的 `self_id` 学习自身账号，
+  启动窗口内到达的事件不会被当成"别人发的消息"误处理。
 - 动作失败：传输层把 `status=failed` 或 `retcode∉{0,1}` 的响应归一化为
   `OneBot v11 action <name> failed with retcode <n>: <message>`，上层（tone/工具/记忆）
   沿用原有错误处理与降级路径。

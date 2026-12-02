@@ -203,6 +203,17 @@ describe("self-implemented OneBot v11 WebSocket transport", () => {
     await subscription.stop();
   });
 
+  it("rejects actions before the socket is connected", async () => {
+    const transport = new WebSocketTransport({
+      wsUrl: "ws://127.0.0.1:1/",
+      timeoutMs: 200,
+      connectTimeoutMs: 200,
+    });
+    await expect(transport.call("get_login_info")).rejects.toThrow(
+      /WebSocket 尚未连接/,
+    );
+  });
+
   it("rejects start when the implementation is unreachable", async () => {
     const httpServer = createServer();
     httpServer.listen(0, "127.0.0.1");

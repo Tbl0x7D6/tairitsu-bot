@@ -105,6 +105,10 @@ export class App {
   /** Registered on ctx.on("message_receive"). */
   handle = async (event: milky.MessageReceiveEvent): Promise<void> => {
     if (!this.accepting) return;
+    // Every OneBot v11 event carries self_id, and the transport only connects during
+    // ctx.start() — before get_login_info() can run — so trust the event instead of
+    // blocking on startup login (blocking here also delays history priming).
+    this.selfId = event.self_id;
     const work = this.handleMessage(event);
     this.inFlight.add(work);
     try {
@@ -168,6 +172,7 @@ export class App {
 
   /** Registered on ctx.on("group_nudge"). Responds only when this bot is poked. */
   handleGroupNudge = async (event: milky.GroupNudgeEvent): Promise<void> => {
+    this.selfId = event.self_id;
     const {
       group_id: groupId,
       sender_id: senderId,
