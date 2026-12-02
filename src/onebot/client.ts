@@ -1,7 +1,7 @@
 import type { MilkyClient, MilkyEventSubscription } from "@fraqjs/fraq";
 import { ENDPOINTS, type ActionContext } from "./actions.js";
 import { InboundConverter, type MilkyEvent } from "./inbound.js";
-import { NapCatTransport, type OneBotTransport } from "./transport.js";
+import { WebSocketTransport, type OneBotTransport } from "./transport.js";
 import { isRecord } from "./util.js";
 
 export interface OneBot11ClientOptions {
@@ -11,12 +11,12 @@ export interface OneBot11ClientOptions {
   accessToken?: string;
   /** Action (API) timeout in milliseconds. Default 15000. */
   timeoutMs?: number;
-  /** Connect guard in milliseconds (the SDK connect call never rejects). Default 15000. */
+  /** Connect guard in milliseconds (maximum wait for the WebSocket to open). Default 15000. */
   connectTimeoutMs?: number;
   /** Group profile cache TTL used while converting inbound messages. */
   groupInfoTtlMs?: number;
   log?(message: string, error?: unknown): void;
-  /** Transport override (tests). Defaults to the `node-napcat-ts` transport. */
+  /** Transport override (tests). Defaults to the built-in WebSocket transport. */
   transport?: OneBotTransport;
 }
 
@@ -25,8 +25,8 @@ export interface OneBot11ClientOptions {
  *
  * The framework kernel calls Milky endpoint names and expects Milky-shaped events,
  * so this client implements `callApi(endpoint, params)` and `start(onEvent)` and
- * delegates transport to `node-napcat-ts` (`src/onebot/transport.ts`), while
- * `actions.ts` + `inbound.ts` hold the field translation.
+ * delegates framing to the self-implemented transport (`src/onebot/transport.ts`),
+ * while `actions.ts` + `inbound.ts` hold the field translation.
  */
 export class OneBot11Client {
   readonly name = "onebot-v11";
@@ -39,7 +39,7 @@ export class OneBot11Client {
     this.log = log;
     this.transport =
       options.transport ??
-      new NapCatTransport({
+      new WebSocketTransport({
         wsUrl: options.wsUrl,
         accessToken: options.accessToken,
         timeoutMs: options.timeoutMs,

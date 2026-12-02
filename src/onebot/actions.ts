@@ -107,7 +107,7 @@ async function firstSupported(
 }
 
 /**
- * `prompt`/`summary` are node-level fields in node-napcat-ts; the project sets them
+ * `prompt`/`summary` are node-level fields in OneBot implementations; the project sets them
  * on the merged-forward segment, so they are attached to the first node.
  */
 function applyForwardMeta(
@@ -158,17 +158,17 @@ async function sendMessage(
     const nodes = applyForwardMeta(plan.nodes, plan);
     let result: OneBotSendMessageResult | undefined;
     try {
-      // node-napcat-ts 的 `send_group_forward_msg` 用 `message` 承载 node 列表。
-      result = (await ctx.call(action, {
-        ...target,
-        message: nodes,
-      })) as OneBotSendMessageResult | undefined;
-    } catch (error) {
-      // 兼容只接受 OneBot 规范字段 `messages` 的实现。
-      ctx.log?.(`${action} 以 message 键发送失败，回退 messages 键重试`, error);
+      // OneBot v11 规范用 `messages` 承载 node 列表。
       result = (await ctx.call(action, {
         ...target,
         messages: nodes,
+      })) as OneBotSendMessageResult | undefined;
+    } catch (error) {
+      // 部分实现（NapCat 系）只接受 `message` 键。
+      ctx.log?.(`${action} 以 messages 键发送失败，回退 message 键重试`, error);
+      result = (await ctx.call(action, {
+        ...target,
+        message: nodes,
       })) as OneBotSendMessageResult | undefined;
     }
     return sendResult(result);
@@ -372,10 +372,23 @@ export const ENDPOINTS: Record<string, ActionHandler> = {
   },
 
   async get_forwarded_messages(ctx, params) {
-    const result = (await ctx.call("get_forward_msg", {
-      // node-napcat-ts 的 get_forward_msg 参数名为 message_id（字符串）。
-      message_id: toStr(params.forward_id),
-    })) as OneBotForwardMessageResult | undefined;
+    const forwardId = toStr(params.forward_id);
+    let result: OneBotForwardMessageResult | undefined;
+    try {
+      // OneBot v11 规范参数名为 `id`。
+      result = (await ctx.call("get_forward_msg", {
+        id: forwardId,
+      })) as OneBotForwardMessageResult | undefined;
+    } catch (error) {
+      // NapCat 系实现使用 `message_id`。
+      ctx.log?.(
+        "get_forward_msg 以 id 参数调用失败，回退 message_id 重试",
+        error,
+      );
+      result = (await ctx.call("get_forward_msg", {
+        message_id: forwardId,
+      })) as OneBotForwardMessageResult | undefined;
+    }
     const nodes = result?.messages ?? [];
     const messages: milky.IncomingForwardedMessage[] = [];
     for (const [index, node] of nodes.entries()) {

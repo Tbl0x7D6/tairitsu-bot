@@ -193,7 +193,7 @@ Naive UI is pinned to 2.44.1. Run `pnpm docs:naive-ui` to cache the matching Chi
 
 ## Protocol (OneBot v11)
 
-The bot is an OneBot v11 client built on **`node-napcat-ts`**: actions and events share one forward WebSocket (the SDK correlates actions by `echo`), so the implementation only needs its WebSocket server — no HTTP API server is required.
+The bot is an OneBot v11 client with a **self-implemented WebSocket transport** (`src/onebot/transport.ts`): actions (`{action, params, echo}`) and events share one forward WebSocket and are correlated by `echo`, so the implementation only needs its WebSocket server — no HTTP API server and no third-party OneBot SDK.
 
 Configure the implementation (NapCat, LLOneBot, go-cqhttp, …) to expose
 
@@ -202,10 +202,10 @@ Configure the implementation (NapCat, LLOneBot, go-cqhttp, …) to expose
 
 `src/onebot/` is the adapter layer and the only place protocol fields are translated:
 
-- `types.ts` / `cq.ts` — OneBot v11 wire types and CQ-code parsing (defensive: the SDK normalises string frames, but history responses stay in CQ format).
+- `types.ts` / `cq.ts` — OneBot v11 wire types and CQ-code parsing (`message_format=string` events and history responses stay in CQ format).
 - `inbound.ts` — `message` / `notice` / `request` / `meta_event` events into the kernel's internal event model.
 - `actions.ts` — endpoint mapping (`send_group_msg`, `get_group_msg_history`, `set_group_ban`, …).
-- `transport.ts` — `NapCatTransport`: the `node-napcat-ts` socket, connect guard and event dispatch; reconnection is owned by the framework registry (`onebot.reconnect`), so SDK-internal reconnect stays off.
+- `transport.ts` — `WebSocketTransport`: hand-written socket with connect guard, `echo` correlation, per-action timeout, serialised event dispatch and close semantics; reconnection is owned by the framework registry (`onebot.reconnect`).
 - `client.ts` — `callApi`/`start` bridge between the framework kernel and the transport.
 - `index.ts` — `createOneBotContext()`, used by `src/index.ts`.
 

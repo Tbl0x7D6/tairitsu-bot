@@ -128,7 +128,7 @@ describe("OneBot v11 action mapping", () => {
     expect(calls[0]?.action).toBe("send_group_forward_msg");
     expect(calls[0]?.params).toMatchObject({
       group_id: GROUP_ID,
-      message: [
+      messages: [
         {
           type: "node",
           data: {
@@ -145,7 +145,7 @@ describe("OneBot v11 action mapping", () => {
     expect(result).toMatchObject({ message_seq: 77 });
   });
 
-  it("retries a forward send with the OneBot `messages` key", async () => {
+  it("retries a forward send with the `message` key", async () => {
     const harness = createHarness({
       send_group_forward_msg: () => {
         throw new Error("invalid params");
@@ -158,7 +158,7 @@ describe("OneBot v11 action mapping", () => {
     ) => {
       calls.push(action);
       if (calls.length === 1) throw new Error("invalid params");
-      expect(params).toHaveProperty("messages");
+      expect(params).toHaveProperty("message");
       return { message_id: 88 };
     };
     const result = await ENDPOINTS.send_group_message!(
@@ -404,7 +404,7 @@ describe("OneBot v11 action mapping", () => {
     );
     expect(forwarded.calls[0]).toEqual({
       action: "get_forward_msg",
-      params: { message_id: "forward-1" },
+      params: { id: "forward-1" },
     });
     expect(forwarded.result).toMatchObject({
       messages: [

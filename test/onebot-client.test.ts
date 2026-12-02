@@ -72,7 +72,7 @@ function groupMessageEvent() {
   };
 }
 
-describe("OneBot v11 client on the node-napcat-ts transport", () => {
+describe("OneBot v11 client on the transport", () => {
   it("maps endpoint names onto OneBot actions", async () => {
     const transport = new FakeTransport();
     transport.responder = (action) =>

@@ -110,7 +110,7 @@ export async function toForwardPlan(
     nodes.push({
       type: "node",
       data: {
-        // node-napcat-ts types node ids/timestamps as strings.
+        // 多数实现把 node 的 id/time 视为字符串。
         user_id: String(message.user_id),
         nickname: toStr(message.sender_name) || String(message.user_id),
         ...(message.time != null ? { time: String(message.time) } : {}),

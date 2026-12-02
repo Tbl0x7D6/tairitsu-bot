@@ -6,7 +6,7 @@ import type { AiPluginOptions } from "@fraqjs/plugin-ai";
 /**
  * OneBot v11 transport configuration.
  *
- * Actions and events share one forward WebSocket (node-napcat-ts correlates
+ * Actions and events share one forward WebSocket (the transport correlates
  * actions by `echo`), so the implementation only needs its WebSocket server.
  */
 export interface OneBotConfig {
@@ -14,9 +14,9 @@ export interface OneBotConfig {
   wsUrl: string;
   /** access_token, passed to the implementation as `?access_token=`. */
   accessToken?: string;
-  /** Action (API) timeout (ms), forwarded to the SDK `apiTimeout`. Default 15000. */
+  /** Action (API) timeout (ms) per `echo` request. Default 15000. */
   timeoutMs: number;
-  /** Connect guard (ms): the SDK connect call only resolves on open. Default 15000. */
+  /** Connect guard (ms): maximum wait for the WebSocket to open. Default 15000. */
   connectTimeoutMs: number;
   /** Group profile cache TTL (ms) used while converting inbound messages. Default 10 minutes. */
   groupInfoTtlMs: number;
@@ -611,7 +611,7 @@ function resolveOneBotConfig(raw: RawConfig): OneBotConfig {
     );
   if (raw.onebot?.httpUrl !== undefined)
     throw new Error(
-      "config.json: onebot.httpUrl 已移除：node-napcat-ts 通过 WebSocket 承载动作与事件，请只配置 onebot.wsUrl",
+      "config.json: onebot.httpUrl 已移除：动作与事件共用一条 WebSocket，请只配置 onebot.wsUrl",
     );
   const onebot: OneBotConfig = {
     wsUrl: raw.onebot?.wsUrl ?? DEFAULTS.onebot.wsUrl,

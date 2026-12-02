@@ -6,8 +6,8 @@ import { OneBot11Client, asMilkyClient } from "./client.js";
  * Build the framework context on top of the OneBot v11 protocol layer.
  *
  * `Context.fromClient` installs the client's `start()` as the event source, so a
- * single object owns both the action transport (node-napcat-ts over WebSocket) and
- * the event stream.
+ * single object owns both the action transport (one forward WebSocket) and the
+ * event stream.
  */
 export function createOneBotContext(
   config: OneBotConfig,
@@ -28,12 +28,12 @@ export function createOneBotContext(
 }
 
 export { OneBot11Client, asMilkyClient } from "./client.js";
-export { NapCatTransport, toActionError } from "./transport.js";
+export { WebSocketTransport, unwrapActionResponse } from "./transport.js";
 export type {
-  NapCatSocketLike,
-  NapCatTransportOptions,
   OneBotTransport,
   TransportSubscription,
+  WebSocketLike,
+  WebSocketTransportOptions,
 } from "./transport.js";
 export { InboundConverter } from "./inbound.js";
 export { ENDPOINTS, ONE_BOT_ENDPOINTS } from "./actions.js";

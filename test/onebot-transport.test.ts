@@ -2,19 +2,20 @@ import { once } from "node:events";
 import { createServer, type Server } from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
-import { NapCatTransport } from "../src/onebot/transport.js";
+import { WebSocketTransport } from "../src/onebot/transport.js";
 
 const SELF_ID = 10_001;
 
+interface Frame {
+  action: string;
+  params: Record<string, unknown>;
+  echo?: string;
+}
+
 interface Harness {
-  transport: NapCatTransport;
-  server: WebSocketServer;
-  httpServer: Server;
-  received: {
-    action: string;
-    params: Record<string, unknown>;
-    echo?: unknown;
-  }[];
+  transport: WebSocketTransport;
+  received: Frame[];
+  requests: { url: string; token: string | null }[];
   push(event: unknown): void;
   wsUrl: string;
 }
@@ -26,7 +27,7 @@ afterEach(async () => {
 });
 
 async function startServer(
-  respond: (action: string, params: Record<string, unknown>) => unknown,
+  respond: (frame: Frame) => unknown | undefined,
 ): Promise<Harness> {
   const httpServer = createServer();
   httpServer.listen(0, "127.0.0.1");
@@ -35,63 +36,54 @@ async function startServer(
   if (address === null || typeof address === "string")
     throw new Error("failed to bind test server");
 
+  const requests: Harness["requests"] = [];
   const server = new WebSocketServer({ server: httpServer });
-  const received: Harness["received"] = [];
+  const received: Frame[] = [];
   let client: WebSocket | undefined;
-  server.on("connection", (socket) => {
+  server.on("connection", (socket, request) => {
     client = socket;
+    requests.push({
+      url: request.url ?? "/",
+      token: new URL(request.url ?? "/", "http://localhost").searchParams.get(
+        "access_token",
+      ),
+    });
     socket.on("message", (raw) => {
-      const message = JSON.parse(raw.toString()) as {
-        action: string;
-        params: Record<string, unknown>;
-        echo?: unknown;
-      };
-      received.push(message);
-      try {
-        const data = respond(message.action, message.params);
-        socket.send(
-          JSON.stringify({
-            status: "ok",
-            retcode: 0,
-            data,
-            message: "",
-            wording: "",
-            echo: message.echo,
-          }),
-        );
-      } catch (error) {
-        socket.send(
-          JSON.stringify({
-            status: "failed",
-            retcode: 1200,
-            data: null,
-            message: (error as Error).message,
-            wording: "",
-            echo: message.echo,
-          }),
-        );
-      }
+      const frame = JSON.parse(raw.toString()) as Frame;
+      received.push(frame);
+      const data = respond(frame);
+      if (data === undefined) return;
+      socket.send(
+        JSON.stringify({
+          status: "ok",
+          retcode: 0,
+          data,
+          message: "",
+          wording: "",
+          echo: frame.echo,
+        }),
+      );
     });
   });
+
   const wsUrl = `ws://127.0.0.1:${address.port}/`;
-  const transport = new NapCatTransport({
+  const transport = new WebSocketTransport({
     wsUrl,
     accessToken: "secret",
-    timeoutMs: 2_000,
-    connectTimeoutMs: 3_000,
+    timeoutMs: 300,
+    connectTimeoutMs: 2_000,
   });
 
   cleanup.push(async () => {
-    for (const client of server.clients) client.terminate();
+    for (const connected of server.clients) connected.terminate();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   });
 
   return {
     transport,
-    server,
-    httpServer,
     received,
+    requests,
     wsUrl,
     push: (event) => client?.send(JSON.stringify(event)),
   };
@@ -105,17 +97,14 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2_000) {
   }
 }
 
-describe("node-napcat-ts transport", () => {
-  it("connects with the access token, correlates actions and dispatches events", async () => {
-    const harness = await startServer((action) =>
-      action === "get_login_info"
+describe("self-implemented OneBot v11 WebSocket transport", () => {
+  it("connects with the access token and correlates actions by echo", async () => {
+    const harness = await startServer((frame) =>
+      frame.action === "get_login_info"
         ? { user_id: SELF_ID, nickname: "bot" }
         : { message_id: 1 },
     );
-    const events: unknown[] = [];
-    const subscription = await harness.transport.start((raw) => {
-      events.push(raw);
-    });
+    const subscription = await harness.transport.start(() => {});
 
     await expect(harness.transport.call("get_login_info")).resolves.toEqual({
       user_id: SELF_ID,
@@ -124,6 +113,19 @@ describe("node-napcat-ts transport", () => {
     expect(harness.received[0]).toMatchObject({
       action: "get_login_info",
       params: {},
+    });
+    expect(harness.received[0]?.echo).toBeTruthy();
+    expect(harness.requests[0]?.token).toBe("secret");
+
+    await subscription.stop();
+    await expect(subscription.closed).resolves.toBeUndefined();
+  });
+
+  it("surfaces events unchanged", async () => {
+    const harness = await startServer(() => undefined);
+    const events: unknown[] = [];
+    const subscription = await harness.transport.start((raw) => {
+      events.push(raw);
     });
 
     harness.push({
@@ -135,25 +137,68 @@ describe("node-napcat-ts transport", () => {
       message_id: 3,
       user_id: 20_001,
       sender: { user_id: 20_001, nickname: "好友" },
-      message: [{ type: "text", data: { text: "hi" } }],
+      message: "hi [CQ:face,id=14]",
     });
     await waitFor(() => events.length === 1);
     expect(events[0]).toMatchObject({
       post_type: "message",
       message_type: "private",
+      message: "hi [CQ:face,id=14]",
     });
 
     await subscription.stop();
-    await expect(subscription.closed).resolves.toBeUndefined();
   });
 
-  it("maps failed action envelopes onto errors", async () => {
-    const harness = await startServer(() => {
-      throw new Error("bot muted");
-    });
+  it("maps failed envelopes onto errors", async () => {
+    const harness = await startServer(() => undefined);
     const subscription = await harness.transport.start(() => {});
+
+    // The server never answers: the per-call timeout rejects.
     await expect(
       harness.transport.call("send_group_msg", { group_id: 1, message: [] }),
+    ).rejects.toThrow(/超时 \(300ms\)/);
+
+    await subscription.stop();
+  });
+
+  it("rejects action envelopes with a failed status", async () => {
+    const httpServer = createServer();
+    httpServer.listen(0, "127.0.0.1");
+    await once(httpServer, "listening");
+    const address = httpServer.address();
+    if (address === null || typeof address === "string")
+      throw new Error("failed to bind test server");
+
+    const server = new WebSocketServer({ server: httpServer });
+    server.on("connection", (socket) => {
+      socket.on("message", (raw) => {
+        const frame = JSON.parse(raw.toString()) as Frame;
+        socket.send(
+          JSON.stringify({
+            status: "failed",
+            retcode: 1200,
+            data: null,
+            message: "bot muted",
+            wording: "",
+            echo: frame.echo,
+          }),
+        );
+      });
+    });
+    cleanup.push(async () => {
+      for (const connected of server.clients) connected.terminate();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+    });
+
+    const transport = new WebSocketTransport({
+      wsUrl: `ws://127.0.0.1:${address.port}/`,
+      timeoutMs: 500,
+      connectTimeoutMs: 2_000,
+    });
+    const subscription = await transport.start(() => {});
+    await expect(
+      transport.call("send_group_msg", { group_id: 1, message: [] }),
     ).rejects.toThrow(/retcode 1200: bot muted/);
     await subscription.stop();
   });
@@ -167,13 +212,23 @@ describe("node-napcat-ts transport", () => {
       throw new Error("failed to bind test server");
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
 
-    const transport = new NapCatTransport({
+    const transport = new WebSocketTransport({
       wsUrl: `ws://127.0.0.1:${address.port}/`,
-      timeoutMs: 1_000,
-      connectTimeoutMs: 2_000,
+      timeoutMs: 300,
+      connectTimeoutMs: 1_500,
     });
     await expect(transport.start(() => {})).rejects.toThrow(
-      /连接失败|连接超时|已关闭/,
+      /连接失败|连接超时|连接被关闭/,
     );
+  });
+
+  it("fails pending actions when the socket closes", async () => {
+    const harness = await startServer(() => undefined);
+    const subscription = await harness.transport.start(() => {});
+
+    const pending = harness.transport.call("get_login_info");
+    const expectation = expect(pending).rejects.toThrow(/连接已关闭/);
+    await subscription.stop();
+    await expectation;
   });
 });

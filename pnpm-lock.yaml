@@ -47,9 +47,6 @@ importers:
       kysely:
         specifier: ^0.29.4
         version: 0.29.4
-      node-napcat-ts:
-        specifier: ^0.4.25
-        version: 0.4.25
       react:
         specifier: ^19.2.8
         version: 19.2.8
@@ -957,11 +954,6 @@ packages:
     resolution: {integrity: sha512-5XHYaSyiqADb4RnZ1Bdad6cPp8Toise4TzEjcOYDHZkTCbKgiUl7WTUCpNWHuxmDt91wnsZBc9xinNzopv3JMQ==}
     engines: {node: '>=18'}
 
-  isomorphic-ws@5.0.0:
-    resolution: {integrity: sha512-muId7Zzn9ywDsyXgTIafTry2sV3nySZeUDe6YedVd1Hvuuep5AsIlqK+XefWpYTyJG5e503F2xIuT2lcU6rCSw==}
-    peerDependencies:
-      ws: '*'
-
   json-schema@0.4.0:
     resolution: {integrity: sha512-es94M3nTIfsEPisRafak+HDLfHXnKBhV3vU5eqPcS3flIWqcxJWgXHXiey3YrpaNsanY5ei1VoYEbOzijuq9BA==}
 
@@ -1085,14 +1077,6 @@ packages:
     resolution: {integrity: sha512-bzlKTyNJ7+LdGIIwy8ijFpIqEQIvafahV7eYykJ8Cvh42EdJeODoJ6gUJXpQJvej1BddH8OqTXZNE/KfbWAu8Q==}
     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
     hasBin: true
-
-  nanoid@5.1.16:
-    resolution: {integrity: sha512-kVrnsrJqMR8+oLJnGEmSWw9BivK5mt7H3FZatVRjrc5wGqFYuBxX1yG7+A7Gi5AefkX6t/oCkizcQgpu0cY1dQ==}
-    engines: {node: ^18 || >=20}
-    hasBin: true
-
-  node-napcat-ts@0.4.25:
-    resolution: {integrity: sha512-Yp/+JNJ65DnCnNJzxVP/kqkRXdDHM4hVM3MLuYvoGFaT3gCclSyuEiZ5tL5ADVrWxWHMtJJaV5yJVSrBsrIR/w==}
 
   obug@2.1.4:
     resolution: {integrity: sha512-4a+OsYv9UktOJKE+l1A4OufDgdRF9PifWj+tJnHURo/P+WOxpG4GzUFL9qCalmWauao6ogiG+QvnCovwPoyAWA==}
@@ -2170,10 +2154,6 @@ snapshots:
     dependencies:
       get-east-asian-width: 1.6.0
 
-  isomorphic-ws@5.0.0(ws@8.23.1):
-    dependencies:
-      ws: 8.23.1
-
   json-schema@0.4.0: {}
 
   kysely@0.29.4: {}
@@ -2272,17 +2252,6 @@ snapshots:
     optional: true
 
   nanoid@3.3.16: {}
-
-  nanoid@5.1.16: {}
-
-  node-napcat-ts@0.4.25:
-    dependencies:
-      isomorphic-ws: 5.0.0(ws@8.23.1)
-      nanoid: 5.1.16
-      ws: 8.23.1
-    transitivePeerDependencies:
-      - bufferutil
-      - utf-8-validate
 
   obug@2.1.4: {}
 

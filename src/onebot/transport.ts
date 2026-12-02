@@ -1,11 +1,11 @@
-import { NCWebsocket } from "node-napcat-ts";
 import { isRecord, toStr } from "./util.js";
 
 /**
  * OneBot v11 transport contract.
  *
- * `node-napcat-ts` is the production implementation; tests inject a fake so the
- * mapping layer stays hermetic.
+ * `WebSocketTransport` is the production implementation: it speaks OneBot v11 over
+ * one forward WebSocket, correlating actions with the implementation through `echo`.
+ * Tests inject a fake transport so the mapping layer stays hermetic.
  */
 export interface TransportSubscription {
   closed: Promise<void>;
@@ -20,101 +20,91 @@ export interface OneBotTransport {
   ): Promise<TransportSubscription>;
 }
 
-/** The slice of `node-napcat-ts` the transport uses (also the test seam). */
-export interface NapCatSocketLike {
-  connect(): Promise<void>;
-  disconnect(): Promise<void>;
-  send(action: string, params: unknown): Promise<unknown>;
-  on(event: string, handler: (payload: never) => void): unknown;
+/** The subset of the WebSocket API the transport needs (injectable for tests). */
+export interface WebSocketLike {
+  addEventListener(type: string, listener: (event: unknown) => void): void;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  readonly readyState?: number;
 }
 
-export interface NapCatTransportOptions {
+export interface WebSocketTransportOptions {
   /** Forward WebSocket URL of the OneBot v11 implementation, e.g. `ws://127.0.0.1:3001/`. */
   wsUrl: string;
   accessToken?: string;
-  /** Action (API) timeout, forwarded to the SDK `apiTimeout`. Default 15000. */
+  /** Action (API) timeout. Default 15000. */
   timeoutMs?: number;
-  /** Guard for the SDK connect call, which never rejects on failure. Default 15000. */
+  /** Connect guard. Default 15000. */
   connectTimeoutMs?: number;
   log?(message: string, error?: unknown): void;
-  /** Test seam; defaults to a real `NCWebsocket` with SDK-internal reconnect disabled. */
-  createSocket?(): NapCatSocketLike;
+  /** Socket factory; defaults to the global WebSocket. */
+  createSocket?(url: string): WebSocketLike;
+}
+
+interface PendingCall {
+  action: string;
+  resolve(value: unknown): void;
+  reject(error: Error): void;
+  timer: NodeJS.Timeout;
 }
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+const WS_OPEN = 1;
 
-/** Aggregate SDK events: the SDK bubbles `message.group.normal` up to `message`. */
-const EVENT_KEYS = [
-  "message",
-  "message_sent",
-  "notice",
-  "request",
-  "meta_event",
-] as const;
-
-function describeSocketError(payload: unknown): string {
-  if (!isRecord(payload)) return "unknown socket error";
-  if (isRecord(payload.info)) {
-    const info = payload.info;
-    return `${toStr(info.message, "socket error")} (errno=${String(info.errno ?? "?")})`;
-  }
-  const errors = payload.errors;
-  if (Array.isArray(errors) && errors.length > 0)
-    return errors
-      .map((entry) =>
-        toStr((entry as { message?: unknown })?.message, String(entry)),
-      )
-      .join("; ");
-  return "socket error";
+function readFrame(event: unknown): string | undefined {
+  if (!isRecord(event)) return undefined;
+  const data = event.data;
+  if (typeof data === "string") return data;
+  if (data instanceof ArrayBuffer) return new TextDecoder().decode(data);
+  if (ArrayBuffer.isView(data))
+    return new TextDecoder().decode(data as Uint8Array);
+  return undefined;
 }
 
-/** Normalise SDK failures (plain `APIErrorResponse` objects) into `Error`s. */
-export function toActionError(action: string, error: unknown): Error {
-  if (error instanceof Error) return error;
-  if (isRecord(error)) {
-    const retcode = error.retcode;
-    const message = toStr(error.message ?? error.wording, "unknown error");
-    return new Error(
-      `OneBot v11 action ${action} failed with retcode ${typeof retcode === "number" ? retcode : "?"}: ${message}`,
+/** Interpret one OneBot v11 action response envelope. */
+export function unwrapActionResponse(
+  action: string,
+  response: unknown,
+): unknown {
+  if (!isRecord(response)) return undefined;
+  const retcode = response.retcode;
+  const failed =
+    response.status === "failed" ||
+    (typeof retcode === "number" && retcode !== 0 && retcode !== 1);
+  if (failed) {
+    const detail =
+      toStr(response.message) || toStr(response.wording) || "unknown error";
+    throw new Error(
+      `OneBot v11 action ${action} failed with retcode ${typeof retcode === "number" ? retcode : "?"}: ${detail}`,
     );
   }
-  return new Error(`OneBot v11 action ${action} failed: ${String(error)}`);
-}
-
-function defaultCreateSocket(options: {
-  wsUrl: string;
-  accessToken?: string;
-  timeoutMs: number;
-}): NapCatSocketLike {
-  return new NCWebsocket({
-    baseUrl: options.wsUrl,
-    accessToken: options.accessToken,
-    apiTimeout: options.timeoutMs,
-    // Reconnection is owned by the framework event-source registry (exponential
-    // backoff configured in `onebot.reconnect`), so the SDK must not reconnect too.
-    reconnection: { enable: false },
-  }) as unknown as NapCatSocketLike;
+  return response.data;
 }
 
 /**
- * OneBot v11 transport backed by `node-napcat-ts`.
+ * Self-implemented OneBot v11 transport: one forward WebSocket carries both events
+ * and action calls.
  *
- * One `start()` owns exactly one socket: it resolves once the socket is open and
- * rejects when it cannot be established, which lets the framework registry own
- * reconnection. Actions are correlated by the SDK over the same WebSocket (echo),
- * so no HTTP API server is required on the implementation side.
+ * - Actions are serialised as `{action, params, echo}` and matched to their
+ *   `{status, retcode, data, echo}` response; each call has an independent timeout.
+ * - One `start()` owns exactly one socket: it resolves once the socket is open and
+ *   rejects when it cannot be established, so the framework registry owns
+ *   reconnection (backoff from `onebot.reconnect`).
  */
-export class NapCatTransport implements OneBotTransport {
-  readonly name = "onebot-v11-napcat";
+export class WebSocketTransport implements OneBotTransport {
+  readonly name = "onebot-v11-websocket";
   private readonly wsUrl: string;
   private readonly accessToken?: string;
   private readonly timeoutMs: number;
   private readonly connectTimeoutMs: number;
   private readonly log: (message: string, error?: unknown) => void;
-  private readonly createSocket: () => NapCatSocketLike;
-  private socket?: NapCatSocketLike;
+  private readonly createSocket: (url: string) => WebSocketLike;
+  private readonly pending = new Map<string, PendingCall>();
+  private socket?: WebSocketLike;
+  private opened = false;
+  private echoCounter = 0;
 
-  constructor(options: NapCatTransportOptions) {
+  constructor(options: WebSocketTransportOptions) {
     this.wsUrl = options.wsUrl;
     this.accessToken = options.accessToken?.trim() || undefined;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -122,12 +112,16 @@ export class NapCatTransport implements OneBotTransport {
     this.log = options.log ?? (() => {});
     this.createSocket =
       options.createSocket ??
-      (() =>
-        defaultCreateSocket({
-          wsUrl: this.wsUrl,
-          accessToken: this.accessToken,
-          timeoutMs: this.timeoutMs,
-        }));
+      ((url: string) => new WebSocket(url) as unknown as WebSocketLike);
+  }
+
+  /** WebSocket URL including the `access_token` query parameter when configured. */
+  url(): string {
+    if (!this.accessToken) return this.wsUrl;
+    const url = new URL(this.wsUrl);
+    if (!url.searchParams.has("access_token"))
+      url.searchParams.set("access_token", this.accessToken);
+    return url.toString();
   }
 
   async call(
@@ -135,24 +129,42 @@ export class NapCatTransport implements OneBotTransport {
     params: Record<string, unknown> = {},
   ): Promise<unknown> {
     const socket = this.socket;
-    if (!socket)
-      throw new Error(
-        `OneBot v11 action ${action} 失败：WebSocket 尚未连接（node-napcat-ts 未启动）`,
-      );
-    try {
-      return await socket.send(action, params);
-    } catch (error) {
-      throw toActionError(action, error);
-    }
+    if (!socket || !this.opened)
+      throw new Error(`OneBot v11 action ${action} 失败：WebSocket 尚未连接`);
+    if (socket.readyState !== undefined && socket.readyState !== WS_OPEN)
+      throw new Error(`OneBot v11 action ${action} 失败：WebSocket 已断开`);
+
+    const echo = `tairitsu-${++this.echoCounter}`;
+    return new Promise<unknown>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pending.delete(echo);
+        reject(
+          new Error(`OneBot v11 action ${action} 超时 (${this.timeoutMs}ms)`),
+        );
+      }, this.timeoutMs);
+      this.pending.set(echo, { action, resolve, reject, timer });
+      try {
+        socket.send(JSON.stringify({ action, params, echo }));
+      } catch (error) {
+        this.pending.delete(echo);
+        clearTimeout(timer);
+        reject(
+          new Error(
+            `OneBot v11 action ${action} 发送失败: ${(error as Error).message}`,
+          ),
+        );
+      }
+    });
   }
 
   async start(
     onEvent: (raw: unknown) => void | Promise<void>,
   ): Promise<TransportSubscription> {
-    const socket = this.createSocket();
+    const url = this.url();
+    const socket = this.createSocket(url);
     this.socket = socket;
+    this.opened = false;
     let stopped = false;
-    let opened = false;
     let closedSettled = false;
     let settleClosed: (error?: Error) => void = () => {};
     const closed = new Promise<void>((resolve, reject) => {
@@ -166,37 +178,58 @@ export class NapCatTransport implements OneBotTransport {
     // The registry attaches to `closed` only after start() resolves.
     closed.catch(() => {});
 
+    const failPending = (reason: string): void => {
+      for (const [echo, call] of this.pending) {
+        this.pending.delete(echo);
+        clearTimeout(call.timer);
+        call.reject(
+          new Error(`OneBot v11 action ${call.action} 失败：${reason}`),
+        );
+      }
+    };
+
     let queue: Promise<void> = Promise.resolve();
-    const dispatch = (payload: unknown): void => {
+    socket.addEventListener("message", (event) => {
+      const frame = readFrame(event);
+      if (frame === undefined) return;
       queue = queue
         .then(async () => {
           if (stopped) return;
-          await onEvent(payload);
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(frame);
+          } catch (error) {
+            this.log("OneBot v11 事件不是合法 JSON", error);
+            return;
+          }
+          if (!isRecord(parsed)) return;
+          const echo = parsed.echo;
+          if (echo !== undefined && echo !== null) {
+            this.settle(String(echo), parsed);
+            return;
+          }
+          await onEvent(parsed);
         })
         .catch((error) => this.log("处理 OneBot v11 事件失败", error));
-    };
-    for (const key of EVENT_KEYS)
-      socket.on(key, dispatch as (payload: never) => void);
+    });
 
-    socket.on("socket.open", (() => {
-      opened = true;
-    }) as (payload: never) => void);
-    socket.on("socket.close", ((payload: unknown) => {
+    socket.addEventListener("open", () => {
+      this.opened = true;
+    });
+    socket.addEventListener("close", (event) => {
+      this.opened = false;
+      this.socket = undefined;
+      const code = isRecord(event) ? Number(event.code ?? 0) : 0;
+      failPending("连接已关闭");
       if (stopped) {
         settleClosed();
         return;
       }
-      const code = isRecord(payload) ? Number(payload.code ?? 0) : 0;
       settleClosed(new Error(`OneBot v11 WebSocket 已关闭 (code=${code})`));
-    }) as (payload: never) => void);
-    socket.on("socket.error", ((payload: unknown) => {
-      const detail = describeSocketError(payload);
-      if (!opened) {
-        settleClosed(new Error(`OneBot v11 WebSocket 连接失败: ${detail}`));
-        return;
-      }
-      this.log(`OneBot v11 WebSocket 错误: ${detail}`);
-    }) as (payload: never) => void);
+    });
+    socket.addEventListener("error", (error) => {
+      this.log(`OneBot v11 WebSocket 错误: ${url}`, error);
+    });
 
     let timer: NodeJS.Timeout | undefined;
     const connectTimeout = new Promise<never>((_, reject) => {
@@ -204,23 +237,39 @@ export class NapCatTransport implements OneBotTransport {
         () =>
           reject(
             new Error(
-              `OneBot v11 WebSocket 连接超时 (${this.connectTimeoutMs}ms): ${this.wsUrl}`,
+              `OneBot v11 WebSocket 连接超时 (${this.connectTimeoutMs}ms): ${url}`,
             ),
           ),
         this.connectTimeoutMs,
       );
     });
     try {
-      // The SDK connect() only resolves on open; close/error settle `closed`.
-      await Promise.race([socket.connect(), closed, connectTimeout]);
+      await Promise.race([
+        new Promise<void>((resolve, reject) => {
+          socket.addEventListener("open", () => resolve());
+          socket.addEventListener("error", () =>
+            reject(new Error(`OneBot v11 WebSocket 连接失败: ${url}`)),
+          );
+          socket.addEventListener("close", (event) => {
+            const code = isRecord(event) ? Number(event.code ?? 0) : 0;
+            reject(
+              new Error(
+                `OneBot v11 WebSocket 连接被关闭 (code=${code}): ${url}`,
+              ),
+            );
+          });
+        }),
+        closed,
+        connectTimeout,
+      ]);
     } catch (error) {
       stopped = true;
       settleClosed(error as Error);
-      void Promise.resolve()
-        .then(() => socket.disconnect())
-        .catch((disconnectError) =>
-          this.log("关闭 OneBot v11 WebSocket 失败", disconnectError),
-        );
+      try {
+        socket.close();
+      } catch {
+        // Already closed.
+      }
       throw error;
     } finally {
       if (timer) clearTimeout(timer);
@@ -228,15 +277,29 @@ export class NapCatTransport implements OneBotTransport {
 
     return {
       closed,
-      stop: async () => {
+      stop: () => {
         stopped = true;
+        failPending("连接已关闭");
         try {
-          await socket.disconnect();
+          socket.close(1000, "shutdown");
         } catch (error) {
           this.log("关闭 OneBot v11 WebSocket 失败", error);
         }
         settleClosed();
       },
     };
+  }
+
+  /** Resolve or reject one pending action call from its `echo` response. */
+  private settle(echo: string, response: Record<string, unknown>): void {
+    const call = this.pending.get(echo);
+    if (!call) return;
+    this.pending.delete(echo);
+    clearTimeout(call.timer);
+    try {
+      call.resolve(unwrapActionResponse(call.action, response));
+    } catch (error) {
+      call.reject(error as Error);
+    }
   }
 }

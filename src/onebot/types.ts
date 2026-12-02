@@ -91,7 +91,7 @@ export interface OneBotForwardNode {
     nickname: string;
     time?: number | string;
     content: OneBotSegment[];
-    /** node-napcat-ts 允许在 node 上携带合并转发卡片文案。 */
+    /** 部分实现允许在 node 上携带合并转发卡片文案。 */
     prompt?: string;
     summary?: string;
     source?: string;
