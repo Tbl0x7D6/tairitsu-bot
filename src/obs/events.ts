@@ -145,7 +145,7 @@ export type ObsEvent =
       error?: string;
     })
   | (Base & {
-      /** Milky nudge sent to the user who triggered this run. */
+      /** Protocol poke/nudge sent to the user who triggered this run. */
       type: "interaction.nudge";
       scene: "group" | "friend";
       targetId: number;

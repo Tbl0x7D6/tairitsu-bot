@@ -1,6 +1,12 @@
 {
-  "baseUrl": "http://localhost:3000",
-  "accessToken": "",
+  "onebot": {
+    "wsUrl": "ws://127.0.0.1:3001/",
+    "accessToken": "",
+    "timeoutMs": 15000,
+    "connectTimeoutMs": 15000,
+    "groupInfoTtlMs": 600000,
+    "reconnect": { "initialDelayMs": 1000, "maxDelayMs": 30000 }
+  },
   "sessions": {
     "123456789": {
       "enabled": true,

@@ -8,7 +8,7 @@ export type StoredMessage = Exclude<
   { message_scene: "temp" }
 >;
 
-/** Cached message metadata used by memory plus the original Milky message used by official XML rendering. */
+/** Cached message metadata used by memory plus the original protocol message used by official XML rendering. */
 export interface ChatMessage {
   raw: StoredMessage;
   senderId: number;
@@ -124,7 +124,7 @@ function threadMessages(xml: string): string {
     : "";
 }
 
-/** Add project-only sandbox identity without reimplementing Milky segment rendering. */
+/** Add project-only sandbox identity without reimplementing protocol segment rendering. */
 function addContainerAttributes(
   xml: string,
   messages: readonly ChatMessage[],
@@ -140,7 +140,7 @@ function addContainerAttributes(
 
 /**
  * Render the recent history and the trigger with explicit project boundaries.
- * Milky message bodies and resource IDs come exclusively from the official plugin-ai XML helpers.
+ * Message bodies and resource IDs come exclusively from the official plugin-ai XML helpers.
  */
 export async function mergeMessages(
   ctx: Context,

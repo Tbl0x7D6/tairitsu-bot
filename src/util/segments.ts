@@ -76,7 +76,7 @@ export function extractContent(segments: readonly Seg[]): string {
   return seq !== undefined ? `[引用 seq=${seq}] ${text}` : text;
 }
 
-// The XML below is project-owned memory data, not Milky message rendering.
+// The XML below is project-owned memory data, not protocol message rendering.
 
 function esc(value: string): string {
   return value

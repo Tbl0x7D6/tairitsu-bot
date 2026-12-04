@@ -14,11 +14,12 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
     "docs:naive-ui": "node scripts/dump-naive-ui-docs.mjs",
     "web:dev": "pnpm -C web dev",
-    "web:build": "pnpm -C web build",
-    "web:test": "pnpm -C web test",
-    "web:typecheck": "pnpm -C web typecheck",
+    "web:build": "node scripts/ensure-web-deps.mjs && pnpm -C web build",
+    "web:test": "node scripts/ensure-web-deps.mjs && pnpm -C web test",
+    "web:typecheck": "node scripts/ensure-web-deps.mjs && pnpm -C web typecheck",
     "sandbox:build": "docker build -t tairitsu-sandbox:latest sandbox/",
-    "prepare": "simple-git-hooks"
+    "prepare": "simple-git-hooks",
+    "web:install": "pnpm -C web install"
   },
   "simple-git-hooks": {
     "pre-commit": "pnpm test && pnpm lint-staged"
@@ -65,11 +66,13 @@
     "@types/node": "^26.0.1",
     "@types/react": "^19.2.18",
     "@types/tar-stream": "^3.1.4",
+    "@types/ws": "^8.18.2",
     "lint-staged": "^17.0.8",
     "prettier": "^3.9.4",
     "simple-git-hooks": "^2.13.1",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.10",
+    "ws": "^8.23.1"
   }
 }

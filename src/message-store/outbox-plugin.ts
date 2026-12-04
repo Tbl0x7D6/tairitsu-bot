@@ -7,9 +7,9 @@ type MessageScene = Extract<
 >;
 
 /**
- * Milky adapters do not guarantee that messages sent through an API are echoed back as
- * message_receive events. Persist the canonical message returned by get_message as a fallback.
- * An adapter that does emit self messages simply causes an idempotent upsert.
+ * OneBot v11 implementations do not guarantee that messages sent through the API are echoed
+ * back as message events. Persist the canonical message returned by get_message as a fallback.
+ * An implementation that does echo self messages simply causes an idempotent upsert.
  */
 export const OutgoingMessageStorePlugin = definePlugin({
   name: "tairitsu-message-store-outbox",
